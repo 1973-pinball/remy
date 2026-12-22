@@ -28,6 +28,8 @@
 .header+.grid { margin-top: 18px; }
 .historyCharts { display: grid; gap: 15px; }
 .energyChart { height: 300px; width: 100%; min-width: 0; }
+.isolatedDot { r: 5.5px; }
+.energyActiveDot { r: 6.5px; }
 .panel { min-width: 0; border: 1px solid #ebe8e3; border-radius: 10px; padding: 18px 16px 10px; background: linear-gradient(180deg,#fdfcfb 0%,#fff 100%); }
 .panelHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .root .panel h3 { margin: 0 0 2px; font-size: 14px; font-weight: 650; }
@@ -80,6 +82,10 @@
   .chart { height: 220px; }
   .shareChart { height: 215px; }
   .energyChart { height: 260px; }
+  .isolatedDot { r: 7px; }
+  .energyActiveDot { r: 8px; }
+  .energyChart .tooltip { padding: 10px; }
+  .energyChart .tooltip dl>div { gap: 8px; }
   .meta { padding-top: 11px; }
   .averageGrid { gap: 9px; }
   .averageStat { padding: 13px 11px; }
