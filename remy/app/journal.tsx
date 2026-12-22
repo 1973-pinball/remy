@@ -81,6 +81,7 @@ const NutritionTrends = dynamic(() => import("./nutrition-trends").then(module =
 const HistoryExertion = dynamic(() => import("./history-exertion").then(module => module.HistoryExertion), { loading: loadingSection });
 const CoachView = dynamic(() => import("./coach").then(module => module.CoachView), { loading: loadingSection });
 const LogFoodDialog = dynamic(() => import("./log-food").then(module => module.LogFoodDialog), { loading: loadingSection });
+const LogFoodComposer = dynamic(() => import("./log-food").then(module => module.LogFoodComposer), { loading: loadingSection });
 type View = JournalView;
 const nav = [
   ["Today", Sun],
@@ -135,6 +136,10 @@ function JournalContent() {
     [editing, setEditing] = useState<Entry<any> | null>(null),
     [drafts, setDrafts] = useState<any[]>([]);
   const [coachOpened, setCoachOpened] = useState(false);
+  const [foodComposerOpened, setFoodComposerOpened] = useState(false);
+  const [inlineFoodDraft, setInlineFoodDraft] = useState(false);
+  const foodComposerRef = useRef<HTMLDivElement>(null);
+  const pendingFoodFocus = useRef(false);
   const [today, setToday] = useState(() => localDate());
   const previousToday = useRef(today);
   const ownedDrafts = ownedDeviceDrafts(drafts, user?.id ?? null);
@@ -146,6 +151,26 @@ function JournalContent() {
     profile = summary.profile,
     workouts = ofKind<Workout>(records, "workout"),
     savedMeals = ofKind<Meal>(records, "savedMeal");
+  useEffect(() => {
+    if (view === "Today" && (demo || user)) setFoodComposerOpened(true);
+  }, [view, demo, user]);
+  useEffect(() => {
+    setInlineFoodDraft(false);
+    pendingFoodFocus.current = false;
+  }, [demo, user?.id]);
+  useEffect(() => {
+    if (view !== "Today") pendingFoodFocus.current = false;
+  }, [view]);
+  const focusFoodComposer = useCallback(() => {
+    if (!pendingFoodFocus.current || view !== "Today") return;
+    const composer = foodComposerRef.current;
+    const field = Array.from(composer?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input:not([type=hidden]):not([type=file])") ?? [])
+      .find(element => !element.closest("[hidden]") && !element.disabled);
+    if (!field) return;
+    composer?.scrollIntoView({ block: "start" });
+    field.focus({ preventScroll: true });
+    pendingFoodFocus.current = false;
+  }, [view]);
   useEffect(() => {
     const updateToday = () => setToday(localDate(new Date(), profile.timezone));
     updateToday();
@@ -159,7 +184,7 @@ function JournalContent() {
     };
   }, [profile.timezone]);
   useEffect(() => {
-    if (modal || utility) return;
+    if (modal || utility || inlineFoodDraft) return;
     const nextDate = journalDateAfterRollover(date, previousToday.current, today);
     previousToday.current = today;
     if (nextDate === date) return;
@@ -169,7 +194,7 @@ function JournalContent() {
     url.searchParams.delete("record");
     url.hash = "";
     window.history.replaceState(null, "", url.pathname + url.search);
-  }, [today, date, modal, utility]);
+  }, [today, date, modal, utility, inlineFoodDraft]);
   const clearPrivateView = useCallback(() => {
     refreshVersion.current++;
     setEntries([]);
@@ -177,6 +202,9 @@ function JournalContent() {
     setEditing(null);
     setModal(null);
     setUtility(null);
+    setInlineFoodDraft(false);
+    setFoodComposerOpened(false);
+    pendingFoodFocus.current = false;
     setLoading(false);
   }, []);
   const requireActiveSession = useCallback((response: Response) => {
@@ -289,7 +317,15 @@ function JournalContent() {
     selectDate(v === "Today" ? localDate(new Date(), profile.timezone) : date, v);
     if (v === "Today" || v === "History") window.scrollTo({ top: 0, behavior: "instant" });
   };
-  const openFood = () => { setEditing(null); setModal("meal"); };
+  const openFood = () => {
+    if (view === "Today" && (demo || user)) {
+      pendingFoodFocus.current = true;
+      focusFoodComposer();
+      return;
+    }
+    setEditing(null);
+    setModal("meal");
+  };
   const openHistorySection = (target: "food" | "training", id: string) => {
     setSection(target);
     requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
@@ -716,6 +752,9 @@ function JournalContent() {
               </button>
             )}
           </div>
+          {(demo || user) && (view === "Today" || foodComposerOpened) && <div ref={foodComposerRef} className={layout.foodComposer} hidden={view !== "Today"}>
+            <LogFoodComposer key={`${user?.id ?? "guest"}:${demo}`} date={date} zone={profile.timezone} records={records} workouts={workouts} demo={demo} authenticated={!!user} onSave={save} onChanged={refresh} onDraftStateChange={setInlineFoodDraft} onReady={focusFoodComposer} />
+          </div>}
           {!demo && !user ? loading && <div className="card journal-loading" role="status"><LoaderCircle size={20} className="animate-spin" /><div><strong>Opening your journal</strong><p>Your food, running and recovery records are on their way.</p></div></div> : view === "Today" ? <>
             <section className={layout.nextMeal} aria-labelledby="next-meal-heading">
               <div><p className="eyebrow"><Sparkles size={14} /> WHAT TO EAT NEXT</p>

@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Dialog,
   DialogContent,
@@ -494,6 +494,11 @@ export function MealDialog({
   workouts,
   onSave,
   onClose,
+  onSaved,
+  presentation = "dialog",
+  descriptionId,
+  initialTitle = "",
+  onDraftStateChange,
 }: {
   entry: Entry<Meal> | null;
   date: string;
@@ -501,15 +506,26 @@ export function MealDialog({
   workouts: Entry<Workout>[];
   onSave: (r: SaveRecord) => Promise<void>;
   onClose: () => void;
+  onSaved?: () => void;
+  presentation?: "dialog" | "inline";
+  descriptionId?: string;
+  initialTitle?: string;
+  onDraftStateChange?: (hasDraft: boolean) => void;
 }) {
-  const [title, setTitle] = useState(entry?.data.title ?? ""),
+  const [title, setTitle] = useState(entry?.data.title ?? initialTitle),
     [foodDate, setFoodDate] = useState(entry?.localDate ?? date),
     [confidence, setConfidence] = useState(
       entry?.data.confidence ?? "estimate",
     ),
     [run, setRun] = useState(entry?.data.workoutId ?? "none"),
     [busy, setBusy] = useState(false),
+    [dirty, setDirty] = useState(!!initialTitle),
     [error, setError] = useState("");
+  const draftCallback = useRef(onDraftStateChange);
+  useEffect(() => { draftCallback.current = onDraftStateChange; }, [onDraftStateChange]);
+  useEffect(() => { onDraftStateChange?.(dirty || busy); }, [dirty, busy, onDraftStateChange]);
+  useEffect(() => () => draftCallback.current?.(false), []);
+  useEffect(() => { if (!dirty && !busy && !entry) setFoodDate(date); }, [date, dirty, busy, entry]);
   const meal = entry?.data;
   const isCorrection = !!entry?.revision;
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -550,36 +566,35 @@ export function MealDialog({
           etl,
         }),
       });
-      onClose();
+      (onSaved ?? onClose)();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  return (
-    <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
-      <DialogContent className="form-dialog">
-        <DialogHeader>
-          <DialogTitle>
-            {isCorrection ? "Correct this meal" : "Add to your food journal"}
-          </DialogTitle>
-          <DialogDescription>
-            {isCorrection
-              ? "Update the original entry. Its revision history is preserved."
-              : "Use a label, recipe, or reviewed estimate. Leave unknown quantities blank."}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit}>
+  const description = isCorrection
+    ? "Update the original entry. Its revision history is preserved."
+    : "Add any nutrition you know. Leave unknown quantities blank.";
+  const form = <form onSubmit={submit} onChangeCapture={() => setDirty(true)}>
           <Field label="What did you eat?">
-            <Input
+            {presentation === "inline" ? <Textarea
+              id={descriptionId}
+              name="title"
+              required
+              rows={2}
+              maxLength={300}
+              value={title}
+              onChange={event => setTitle(event.target.value)}
+              placeholder="Chickpea bowl, cooked greens, and rice"
+            /> : <Input
               name="title"
               required
               maxLength={300}
               value={title}
               onChange={event => setTitle(event.target.value)}
               placeholder="Chickpea bowl, cooked greens, and rice"
-            />
+            />}
           </Field>
           {isDedicatedRunFuel(title) && <p className="microcopy">Recognized as running fuel. Its calories are included once in your food totals.</p>}
           <details className="form-details">
@@ -605,7 +620,7 @@ export function MealDialog({
                 <Choice
                   label="Nutrition source"
                   value={confidence}
-                  onChange={(v) => setConfidence(v as Meal["confidence"])}
+                onChange={(v) => { setConfidence(v as Meal["confidence"]); setDirty(true); }}
                   options={["label", "recipe", "estimate", "unknown"]}
                 />
               </Field>
@@ -658,7 +673,7 @@ export function MealDialog({
           <details className="form-details">
             <summary>Notes & optional run link</summary>
             <Field label="Link to a completed run (optional)">
-              <Select value={run} onValueChange={setRun}>
+              <Select value={run} onValueChange={value => { setRun(value); setDirty(true); }}>
                 <SelectTrigger className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -688,14 +703,26 @@ export function MealDialog({
           )}
           <div className="form-actions">
             <button type="button" className="quiet-button" disabled={busy} onClick={onClose}>
-              Cancel
+              {presentation === "inline" ? "Clear" : "Cancel"}
             </button>
             <button disabled={busy} className="primary-button">
               {busy && <LoaderCircle size={16} className="animate-spin" />}
               {isCorrection ? "Save correction" : "Save food"}
             </button>
           </div>
-        </form>
+        </form>;
+  if (presentation === "inline") return <div>
+    <p className="microcopy">{description}</p>
+    {form}
+  </div>;
+  return (
+    <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
+      <DialogContent className="form-dialog">
+        <DialogHeader>
+          <DialogTitle>{isCorrection ? "Correct this meal" : "Add to your food journal"}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {form}
       </DialogContent>
     </Dialog>
   );

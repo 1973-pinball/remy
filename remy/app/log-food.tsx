@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import dynamic from 'next/dynamic';
 import { Camera, LoaderCircle, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -9,19 +10,38 @@ import { Textarea } from '@/components/ui/textarea';
 import type { Entry, Meal, Workout } from '@/lib/domain';
 import type { CoachMessage, CoachProposal } from '@/lib/coach-types';
 import { Field, MealDialog, type SaveRecord } from './forms';
-import { MealDraft, preparePhoto } from './coach';
+import { preparePhoto } from '@/lib/food-photo';
 import styles from './log-food.module.css';
 
 type Photo = Awaited<ReturnType<typeof preparePhoto>>;
 type Estimate = { message: Entry<CoachMessage>; proposals: Entry<CoachProposal>[] };
 type RequestPayload = { id: string; date: string; message: string; style: 'short'; consent: true; image?: Photo };
+const MealDraft = dynamic(() => import('./coach').then(module => module.MealDraft), {
+  loading: () => <p className="microcopy" role="status">Opening your food estimate…</p>,
+});
 
-export function LogFoodDialog({ date, zone, records, workouts, demo, authenticated, onSave, onChanged, onClose }: {
+type LogFoodProps = {
   date: string; zone: string; records: Entry[]; workouts: Entry<Workout>[]; demo: boolean; authenticated: boolean;
-  onSave: (record: SaveRecord) => Promise<void>; onChanged: () => Promise<void>; onClose: () => void;
+  onSave: (record: SaveRecord) => Promise<void>; onChanged: () => Promise<void>;
+  onDraftStateChange?: (hasDraft: boolean) => void;
+  onReady?: () => void;
+};
+export function LogFoodComposer(props: LogFoodProps) {
+  return <LogFoodFlow {...props} presentation="inline" />;
+}
+export function LogFoodDialog(props: LogFoodProps & { onClose: () => void }) {
+  return <LogFoodFlow {...props} presentation="dialog" />;
+}
+function LogFoodFlow({ date, zone, records, workouts, demo, authenticated, onSave, onChanged, onDraftStateChange, onReady, onClose, presentation }: LogFoodProps & {
+  presentation: 'inline' | 'dialog'; onClose?: () => void;
 }) {
+  const inline = presentation === 'inline';
   const [manual, setManual] = useState(demo);
+  const [manualMounted, setManualMounted] = useState(demo);
+  const [manualVersion, setManualVersion] = useState(0);
+  const [manualDirty, setManualDirty] = useState(false);
   const [mealDate, setMealDate] = useState(date);
+  const [dateTouched, setDateTouched] = useState(false);
   const [notes, setNotes] = useState('');
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -34,10 +54,18 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
   const pending = useRef<RequestPayload | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const controllers = useRef(new Set<AbortController>());
+  const draftCallback = useRef(onDraftStateChange);
+  const readyCallback = useRef(onReady);
+  const hasDraft = !!notes.trim() || !!photo || photoBusy || !!estimate || busy || manualDirty || dateTouched;
+  useEffect(() => { draftCallback.current = onDraftStateChange; }, [onDraftStateChange]);
+  useEffect(() => { readyCallback.current = onReady; }, [onReady]);
+  useEffect(() => { onDraftStateChange?.(hasDraft); }, [hasDraft, onDraftStateChange]);
+  useEffect(() => { if (!hasDraft) setMealDate(date); }, [date, hasDraft]);
   useEffect(() => {
     mounted.current = true;
+    readyCallback.current?.();
     const requests = controllers.current;
-    return () => { mounted.current = false; version.current++; pending.current = null; for (const controller of requests) controller.abort(); requests.clear(); };
+    return () => { mounted.current = false; version.current++; pending.current = null; for (const controller of requests) controller.abort(); requests.clear(); draftCallback.current?.(false); };
   }, []);
   useEffect(() => {
     if (demo || !authenticated) return;
@@ -48,6 +76,13 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
     return () => controller.abort();
   }, [demo, authenticated]);
   function clearPhoto() { version.current++; setPhoto(null); setPhotoBusy(false); pending.current = null; if (input.current) input.current.value = ''; }
+  function reset(nextManual = manual) {
+    clearPhoto(); setNotes(''); setEstimate(null); setError(''); setKeepPhoto(true);
+    setMealDate(date); setDateTouched(false); setManualDirty(false); setManual(nextManual);
+    setManualMounted(nextManual);
+    setManualVersion(current => current + 1);
+  }
+  function finish() { if (inline) reset(); else onClose?.(); }
   async function choosePhoto(file?: File) {
     if (!file) return;
     const current = ++version.current;
@@ -65,7 +100,7 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
   }
   async function generate(event: FormEvent) {
     event.preventDefault();
-    if (lock.current || !available || photoBusy || (!photo && !notes.trim())) return;
+    if (lock.current || demo || !authenticated || !available || photoBusy || (!photo && !notes.trim())) return;
     lock.current = true; setBusy(true); setError('');
     const message = notes.trim() || 'Estimate the food I ate in this photo as a meal draft. Ask if the portion is unclear.';
     if (!pending.current || pending.current.date !== mealDate || pending.current.message !== message || pending.current.image?.base64 !== photo?.base64)
@@ -89,26 +124,42 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
       if (!mounted.current) return;
       setEstimate(current => current ? { ...current, proposals: current.proposals.map(entry => entry.id === proposal.id ? result.proposal : entry) } : current);
       await onChanged();
+      if (!mounted.current) return;
       if (decision === 'save') {
         toast('Food saved to your journal');
-        if (estimate?.proposals.every(entry => entry.id === proposal.id || entry.data.status !== 'pending')) onClose();
+        if (estimate?.proposals.every(entry => entry.id === proposal.id || entry.data.status !== 'pending')) finish();
       }
     } finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
-  if (manual) return <MealDialog entry={null} date={mealDate} zone={zone} workouts={workouts} onSave={onSave} onClose={onClose} />;
+  async function saveManual(record: SaveRecord) {
+    if (lock.current) throw new Error('Wait for the current request to finish.');
+    lock.current = true; setBusy(true);
+    try { await onSave(record); }
+    finally { lock.current = false; if (mounted.current) setBusy(false); }
+  }
+  const manualForm = <MealDialog key={manualVersion} entry={null} date={mealDate} zone={zone} workouts={workouts}
+    presentation={presentation} descriptionId={inline ? manual ? 'today-food-description' : 'today-food-manual-description' : undefined} initialTitle={notes.slice(0, 300)}
+    onDraftStateChange={setManualDirty} onSave={saveManual} onClose={finish} onSaved={finish} />;
+  if (manual && !inline) return manualForm;
   const disabled = !authenticated || demo || available !== true;
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent className={`form-dialog ${styles.dialog}`}>
-      <DialogHeader><DialogTitle>Log food</DialogTitle><DialogDescription>Describe your food or add a photo. Review the estimate before saving it to your journal.</DialogDescription></DialogHeader>
+  const content = <>
+    {inline && manualMounted && <div className={styles.manualPanel} hidden={!manual}>
+      {demo ? <p className={styles.sharing}>Sample mode · changes stay in this preview.</p> : <button type="button" className="text-button" disabled={busy} onClick={() => setManual(false)}>Use a description or photo</button>}
+      {manualForm}
+    </div>}
+    <div hidden={manual}>
       {!estimate && <>
-        <button type="button" className={`text-button ${styles.manual}`} disabled={busy || photoBusy} onClick={() => { clearPhoto(); setManual(true); }}>Enter nutrition numbers yourself</button>
-        {disabled && <p className="muted" role="status">{!authenticated ? 'Sign in to use photo estimates.' : available === null ? 'Checking photo estimates…' : 'AI estimates are unavailable. You can still enter a meal yourself.'}</p>}
+        {disabled && <p className={styles.sharing} role="status">{!authenticated ? 'Sign in for food estimates, or enter nutrition yourself.' : available === null ? 'Checking food estimates…' : 'Food estimates are unavailable. You can still enter nutrition yourself.'}</p>}
         <form onSubmit={generate} className={styles.form}>
-          <fieldset disabled={disabled || busy || photoBusy}>
-            <Field label="Food and portions (optional with a photo)"><Textarea rows={3} maxLength={6000} value={notes} onChange={event => setNotes(event.target.value)} placeholder="For example: I ate this whole bowl, with 1 cup of rice and 200 g of tofu. Dressing was on the side." /></Field>
-            <div className={styles.dateRow}><Field label="Date eaten"><Input type="date" required value={mealDate} onChange={event => { setMealDate(event.target.value); pending.current = null; }} /></Field><p>Meals, snacks and running fuel all go here.</p></div>
-            <button type="button" className={`quiet-button ${styles.choose}`} onClick={() => input.current?.click()}><Camera size={20} /> {photo ? 'Change photo' : 'Add a food photo'}</button>
-            <input ref={input} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose a food photo" onChange={event => void choosePhoto(event.target.files?.[0])} />
+          <fieldset disabled={busy || photoBusy}>
+            <Field label="Food and portions (optional with a photo)"><Textarea id={inline ? manual ? 'today-food-estimate-description' : 'today-food-description' : undefined} rows={3} maxLength={6000} value={notes} onChange={event => { setNotes(event.target.value); pending.current = null; }} placeholder="A bowl of oats with blueberries, a coffee, a Maurten gel…" /></Field>
+            <div className={styles.entryActions}>
+              <Field label="Date eaten"><Input type="date" required value={mealDate} onChange={event => { setMealDate(event.target.value); setDateTouched(true); pending.current = null; }} /></Field>
+              <button type="button" className={`quiet-button ${styles.choose}`} onClick={() => input.current?.click()}><Camera size={18} /> {photo ? 'Change photo' : 'Add photo'}</button>
+              <input ref={input} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose a food photo" onChange={event => void choosePhoto(event.target.files?.[0])} />
+              <button type="button" className={`text-button ${styles.manual}`} onClick={() => { setManualMounted(true); setManual(true); }}>Enter numbers</button>
+              {inline && hasDraft && <button type="button" className="text-button" onClick={() => reset(false)}>Clear draft</button>}
+            </div>
           </fieldset>
           {photoBusy && <p className="muted" role="status">Preparing your photo…</p>}
           {photo && <div className={styles.preview}>
@@ -116,9 +167,11 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
             <img src={`data:${photo.mimeType};base64,${photo.base64}`} alt="Selected food photo" />
             <button type="button" className="quiet-button" disabled={busy} onClick={clearPhoto} aria-label="Remove food photo"><X size={16} /></button>
           </div>}
-          <p className={styles.sharing}>By choosing Estimate food, you share this description, any photo and relevant journal context with OpenAI. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></p>
           {error && <p className="error" role="alert">{error}</p>}
-          <button className="primary-button" disabled={disabled || busy || photoBusy || (!photo && !notes.trim())}>{busy ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />} {busy ? 'Estimating…' : 'Estimate food'}</button>
+          <div className={styles.submitRow}>
+            <p className={styles.sharing}>Estimate food shares this description, any photo and relevant journal context with OpenAI. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></p>
+            <button className="primary-button" disabled={disabled || busy || photoBusy || (!photo && !notes.trim())}>{busy ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />} {busy ? 'Estimating…' : 'Estimate food'}</button>
+          </div>
         </form>
       </>}
       {estimate && <div className={styles.review}>
@@ -130,8 +183,18 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
         </div>}
         {estimate.proposals.map(proposal => <MealDraft key={proposal.id} entry={proposal} original={records.find(entry => entry.id === proposal.data.targetId) as Entry<Meal> | undefined} timezone={zone} disabled={busy} onDecision={decide} />)}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="form-actions"><button className="quiet-button" disabled={busy} onClick={() => { if (estimate.proposals.length && estimate.proposals.every(proposal => proposal.data.status !== 'pending')) { clearPhoto(); setNotes(''); } setEstimate(null); setError(''); }}>{estimate.proposals.length && estimate.proposals.every(proposal => proposal.data.status !== 'pending') ? 'Log another meal' : 'Edit description'}</button><button className="primary-button" disabled={busy} onClick={onClose}>Done</button></div>
+        <div className="form-actions"><button className="quiet-button" disabled={busy} onClick={() => { if (estimate.proposals.length && estimate.proposals.every(proposal => proposal.data.status !== 'pending')) { reset(false); } else { setEstimate(null); setError(''); } }}>{estimate.proposals.length && estimate.proposals.every(proposal => proposal.data.status !== 'pending') ? 'Log more food' : 'Edit description'}</button><button className="quiet-button" disabled={busy} onClick={finish}>{inline ? 'Clear' : 'Done'}</button></div>
       </div>}
+    </div>
+  </>;
+  if (inline) return <section id="today-food-composer" className={`card ${styles.composer}`} aria-labelledby="today-food-heading">
+    <header className={styles.header}><h2 id="today-food-heading">Log food</h2><p>What did you eat? Add it here, then review and save.</p></header>
+    {content}
+  </section>;
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose?.(); }}>
+    <DialogContent className={`form-dialog ${styles.dialog}`}>
+      <DialogHeader><DialogTitle>Log food</DialogTitle><DialogDescription>Describe your food or add a photo. Review the estimate before saving it to your journal.</DialogDescription></DialogHeader>
+      {content}
     </DialogContent>
   </Dialog>;
 }

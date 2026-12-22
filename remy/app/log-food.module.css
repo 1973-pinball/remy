@@ -1,17 +1,34 @@
 .dialog { max-width: 720px; }
+.composer { margin-bottom: 20px; min-width: 0; scroll-margin-top: 24px; }
+.header { margin-bottom: 18px; }
+.header h2 { margin: 0 0 6px; color: #493852; font-size: 21px; font-weight: 600; letter-spacing: -.4px; }
+.header p { margin: 0; font-size: 13px; line-height: 1.6; color: #75667e; }
 .manual { justify-self: start; }
 .form, .form fieldset, .review { display: grid; gap: 16px; }
 .form fieldset { border: 0; padding: 0; min-width: 0; }
-.choose { min-height: 64px; justify-content: center; border: 1px dashed #b29abd; background: #f7f1fa; }
+.form :global(.field) { margin-bottom: 0; }
+.choose { min-height: 44px; justify-content: center; border-color: #d9cce1; background: #f7f1fa; }
+.entryActions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
+.entryActions :global(.field) { width: 170px; max-width: 100%; }
+.entryActions :global(input) { min-height: 44px; }
+.entryActions > button { min-height: 44px; }
+.entryActions .manual { margin-left: auto; font-size: 12px; }
+.submitRow { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+.submitRow > p { max-width: 560px; }
+.submitRow > button { min-height: 44px; flex-shrink: 0; justify-content: center; }
+.manualPanel { min-width: 0; }
+.manualPanel form { min-width: 0; margin-top: 14px; }
+.manualPanel :global(.form-grid) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.manualPanel :global(.form-grid.nutrients) { grid-template-columns: repeat(5,minmax(0,1fr)); }
+.manualPanel :global(.form-details[open] > summary) { margin-bottom: 14px; }
+.manualPanel :global(.microcopy) { margin-top: 8px; }
 .preview { display: flex; align-items: flex-start; gap: 12px; }
 .preview img { max-height: 260px; max-width: min(100%, 420px); border-radius: 10px; object-fit: contain; }
 .retention { display: flex; gap: 14px; align-items: center; padding: 12px; background: #f7f2ec; border-radius: 10px; }
 .retention img { width: 90px; height: 90px; border-radius: 8px; object-fit: cover; }
 .reply { white-space: pre-wrap; font-size: 14px; line-height: 1.65; }
 .savedPhoto img { display: block; max-width: 100%; max-height: 300px; margin-top: 10px; object-fit: contain; border-radius: 8px; }
-.dateRow { display: flex; align-items: center; gap: 18px; }
-.dateRow :global(.field) { margin: 0; }
-.dateRow p, .sharing { font-size: 12px; line-height: 1.6; color: #75667e; margin: 0; }
+.sharing { font-size: 12px; line-height: 1.6; color: #75667e; margin: 0; }
 .sharing a { text-decoration: underline; text-underline-offset: 3px; }
 .form > button { min-height: 44px; justify-content: center; }
 .estimateNotes { color: #75667e; font-size: 13px; }
@@ -22,8 +39,21 @@
 .preview img { min-width: 0; max-width: min(calc(100% - 56px), 420px); }
 .preview > button { flex-shrink: 0; }
 @media (max-width: 600px) {
-  .dateRow { align-items: flex-end; gap: 12px; }
-  .dateRow p { max-width: 140px; }
+  .composer { padding: 17px; }
+  .composer input, .composer textarea, .composer select { font-size: 16px; }
+  .composer :global(.coach-draft .field input), .composer :global(.coach-draft .field textarea), .composer :global(.coach-select) { font-size: 16px; }
+  .entryActions { gap: 10px; }
+  .entryActions :global(.field) { flex: 1 1 140px; }
+  .entryActions .manual { margin-left: 0; }
+  .submitRow { flex-direction: column; align-items: stretch; gap: 12px; }
+  .manualPanel :global(.form-grid.nutrients) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .manualPanel :global(.form-actions) { gap: 10px; }
+  .manualPanel :global(.form-actions > button) { flex: 1; justify-content: center; min-height: 44px; }
   .retention { align-items: flex-start; }
   .retention img { width: 64px; height: 64px; flex-shrink: 0; }
+}
+@media (max-width: 360px) {
+  .entryActions :global(.field) { flex-basis: 100%; width: 100%; }
+  .entryActions > button { flex: 1; justify-content: center; }
+  .manualPanel :global(.form-grid:not(.nutrients)) { grid-template-columns: minmax(0,1fr); }
 }

@@ -82,6 +82,7 @@
 .disclosure>summary:focus-visible, .utility>summary:focus-visible { outline: 3px solid #956baf; outline-offset: 5px; border-radius: 5px; }
 .disclosure>summary small { color: #74647e; font-size: 12px; }
 .mobileNav { display: none; }
+.foodComposer { margin-bottom: 20px; scroll-margin-top: 20px; }
 @media(max-width:767px) {
   .mobileNav { position: fixed; z-index: 30; inset: auto 0 0; display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 6px; padding: 8px max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); background: #fffdfbf5; border-top: 1px solid #e5dce9; box-shadow: 0 -4px 22px #3624420a; backdrop-filter: blur(12px); }
   .mobileNav button { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; min-height: 52px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: #796582; font-size: 12px; font-weight: 600; }
