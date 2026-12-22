@@ -655,7 +655,7 @@ function JournalContent() {
         <header className="topbar">
           <div>
             <SidebarTrigger />
-            <span>YOUR TRAINING, WELL FUELED</span>
+            <span>Calories and Fitness Tracking Combined</span>
           </div>
           <div className="topbar-actions">
             {user && !demo && (ownedDrafts.length > 0 || hasUnassignedDrafts) && (
