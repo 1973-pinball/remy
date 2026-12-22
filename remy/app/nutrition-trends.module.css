@@ -28,7 +28,7 @@
 .header+.grid { margin-top: 18px; }
 .historyCharts { display: grid; gap: 15px; }
 .energyChart { height: 300px; width: 100%; min-width: 0; }
-.isolatedDot { r: 5.5px; }
+.isolatedDot { r: 5.5px; cursor: pointer; }
 .energyActiveDot { r: 6.5px; }
 .panel { min-width: 0; border: 1px solid #ebe8e3; border-radius: 10px; padding: 18px 16px 10px; background: linear-gradient(180deg,#fdfcfb 0%,#fff 100%); }
 .panelHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
