@@ -7,6 +7,7 @@ import { nutritionHistory, shareExplanation, type NutritionHistoryDay } from "@/
 import { dailyEnergyHistory, nutritionPeriodSummary, type SummaryRange } from "@/lib/thirty-day-summary";
 import { weightHistory } from "@/lib/weight-history";
 import { withRollingSevenDayNet } from "@/lib/rolling-energy";
+import { energyChartWindow, type EnergyPoint, type EnergyChartRange } from "@/lib/energy-chart-window";
 import { addDays, localDate, profileOf, type Entry, type Nutrients } from "@/lib/domain";
 import styles from "./nutrition-trends.module.css";
 
@@ -44,7 +45,6 @@ function AverageStat({label,amount,unit,coverage,tone,signed=false}:{label:strin
   </div>;
 }
 
-type EnergyPoint={date:string;calories:number|null;burnKcal:number|null;netKcal:number|null;rollingNetKcal:number|null;weightLb:number|null;burnStatus:string;foodSource:string;weightSource?:string};
 function EnergyDot({cx,cy,value,index,points,payload,series,weightDays,selected,onSelect}:{series:typeof energySeries[number];weightDays:number;selected:boolean;onSelect:()=>void}&DotItemDotProps) {
   if(!Number.isFinite(cx)||!Number.isFinite(cy)||!Number.isFinite(value))return null;
   // Only an observation with no connecting segment needs extra emphasis.
@@ -86,6 +86,7 @@ export function NutritionTrends({records,selectedDate,onOpenDate}:{records:Entry
   const [visible,setVisible]=useState<string[]>(nutrients.map(n=>n.key));
   const [shareVisible,setShareVisible]=useState<ShareSeriesKey[]>(shares.map(series=>series.key));
   const [energyVisible,setEnergyVisible]=useState<EnergySeriesKey[]>(['rollingNetKcal','netKcal','weightLb']);
+  const [energyRange,setEnergyRange]=useState<EnergyChartRange>(30);
   const [selectedEnergyDate,setSelectedEnergyDate]=useState<string|null>(null);
   const through=useMemo(()=>records.filter(e=>!e.deleted&&["meal","dailySummary"].includes(e.kind)&&e.localDate)
     .reduce((last,e)=>e.localDate!>last?e.localDate!:last,"")||selectedDate,[records,selectedDate]);
@@ -106,23 +107,28 @@ export function NutritionTrends({records,selectedDate,onOpenDate}:{records:Entry
       return {...day,calories,netKcal,weightLb:weight?.weightLb??null,foodSource:food?sourceLabel(food):'No saved food for this date',weightSource:weight?.sourceLabel} satisfies Omit<EnergyPoint,'rollingNetKcal'>;
     }));
   },[records,days,weights,through]);
-  const selectedEnergyIndex=selectedEnergyDate?energyDays.findIndex(day=>day.date===selectedEnergyDate):-1;
-  const selectedEnergyDay=energyDays[selectedEnergyIndex];
+  const today=localDate(new Date(),profileOf(records).timezone),chartThrough=selectedDate<today?selectedDate:today;
+  const energyWindow=useMemo(()=>energyChartWindow(energyDays,energyRange,chartThrough),[energyDays,energyRange,chartThrough]);
+  const plottedEnergyDays=energyWindow.points;
+  const selectedEnergyIndex=selectedEnergyDate?plottedEnergyDays.findIndex(day=>day.date===selectedEnergyDate):-1;
+  const selectedEnergyDay=plottedEnergyDays[selectedEnergyIndex];
   const calorieSeriesVisible=energyVisible.some(key=>key!=='weightLb');
   const weightVisible=energyVisible.includes('weightLb');
-  const selectedEnergyHasData=energyDays.some(day=>energyVisible.some(key=>day[key]!==null));
+  const selectedEnergyHasData=plottedEnergyDays.some(day=>energyVisible.some(key=>day[key]!==null));
   const calorieDomain=useMemo<[number,number]>(()=>{
-    const values=energyDays.flatMap(day=>energyVisible.filter(key=>key!=='weightLb').map(key=>day[key]).filter((amount):amount is number=>amount!==null&&Number.isFinite(amount)));
+    const values=plottedEnergyDays.flatMap(day=>energyVisible.filter(key=>key!=='weightLb').map(key=>day[key]).filter((amount):amount is number=>amount!==null&&Number.isFinite(amount)));
     const lower=Math.min(0,...values),upper=Math.max(0,...values);
     if(lower===upper)return[-1,1];
     const step=10**Math.floor(Math.log10((upper-lower)/5));
     return[lower<0?Math.floor(lower/step)*step:0,upper>0?Math.ceil(upper/step)*step:0];
-  },[energyDays,energyVisible]);
+  },[plottedEnergyDays,energyVisible]);
   const recorded=days.filter(day=>day.source!=="unknown").length;
   const classified=days.filter(day=>day.etlPercent!==null).length;
   const selectedSharesHaveData=days.some(day=>shareVisible.some(key=>day[key]!==null));
   const estimates=days.filter(day=>day.source==="historical-summary").length;
-  const weightDays=energyDays.filter(day=>day.weightLb!==null).length;
+  const weightDays=plottedEnergyDays.filter(day=>day.weightLb!==null).length;
+  const weightNote=weightDays?`${weightDays} weight ${weightDays===1?'point':'points'} in this view · dated weigh-ins and first observations of changed WHOOP weights. Unchanged WHOOP syncs are omitted.${weightDays>1?' The line connects observations; weights between them remain unknown.':''}`
+    :weights.length?'No dated weight readings in this view. Choose All history to see earlier readings.':'No dated weight readings yet. A current profile weight is not backfilled into earlier days.';
   const hasEnergy=energyDays.some(day=>day.calories!==null||day.burnKcal!==null||day.weightLb!==null);
   const rangeEstimates=averages.days.filter(day=>day.etlPercentRange!==null).length;
   const legacyEstimates=averages.days.filter(day=>day.shareBasis==='historical-conversation-estimate').length;
@@ -152,30 +158,33 @@ export function NutritionTrends({records,selectedDate,onOpenDate}:{records:Entry
       <p>{averages.method.etl} {averages.etl.percent===null?'No complete ETL classification is available in this lookback.':''}</p>
       {rangeEstimates>0&&<p>{rangeEstimates} {rangeEstimates===1?'day was':'days were'} reported as a range. The graph and weighted average use the midpoint; the original range remains in the tooltip.</p>}
       {legacyEstimates>0&&<p>{legacyEstimates} earlier daily estimates use the original flex convention, which included any running fuel. They retain that source definition here; tooltips identify those dates.</p>}
-      <p>Today is excluded until it is complete as a calendar day. The date above sets the end of the lookback; all graphs below always show the full saved history.</p>
+      <p>Today is excluded from averages until it is complete as a calendar day. The date above sets the end of the lookback and recent graph views.</p>
     </div></details>
-    <div className={styles.chartHeading}><div><h3>Daily nutrition trends</h3><p>Full history · the lookback above does not crop these graphs.</p></div><span>{fullDate(from)} – {fullDate(through)}</span></div>
+    <div className={styles.chartHeading}><div><h3>Daily nutrition trends</h3><p>Use Graph view to zoom Calories &amp; weight. The averages above have their own lookback.</p></div><span>{fullDate(from)} – {fullDate(through)}</span></div>
     <div className={styles.meta}><span>{recorded} of {days.length} days have records{estimates>0?` · ${estimates} historical estimates`:""}</span></div>
     {!recorded&&!hasEnergy?<div className={styles.empty}><ChartNoAxesCombined size={28}/><h3>No saved history yet</h3><p>Log food or connect WHOOP to see daily trends. Dates without records stay unknown.</p></div>:<>
       <div className={styles.historyCharts}>
         <div className={styles.panel}>
-          <div className={styles.panelHeader}><div><h3>Calories & weight</h3><p>{calorieSeriesVisible?'Left axis: calories':''}{calorieSeriesVisible&&weightVisible?' · ':''}{weightVisible?'Right axis: pounds':''}{!energyVisible.length?'Choose a series below':''}</p></div><span>{fullDate(energyDays[0]?.date??from)} – {fullDate(energyDays.at(-1)?.date??through)}</span></div>
+          <div className={styles.panelHeader}><div><h3>Calories & weight</h3><p>{calorieSeriesVisible?'Left axis: calories':''}{calorieSeriesVisible&&weightVisible?' · ':''}{weightVisible?'Right axis: pounds':''}{!energyVisible.length?'Choose a series below':''}</p></div><span>{fullDate(energyWindow.from)} – {fullDate(energyWindow.through)}</span></div>
+          <div className={styles.graphView}><span>Graph view</span><div className={`${styles.ranges} ${styles.graphRanges}`} role="group" aria-label="Calories and weight graph range">
+            {([7,30,'all'] as const).map(option=><button type="button" key={option} aria-pressed={energyRange===option} onClick={()=>{setSelectedEnergyDate(null);setEnergyRange(option);}}>{option==='all'?'All history':`${option} days`}</button>)}
+          </div></div>
           <div className={styles.legend} role="group" aria-label="Visible calorie and weight series">{energySeries.map(series=><button type="button" key={series.key} aria-pressed={energyVisible.includes(series.key)}
             onClick={()=>{setSelectedEnergyDate(null);setEnergyVisible(current=>current.includes(series.key)?current.filter(key=>key!==series.key):[...current,series.key]);}}><i style={{background:series.color}}/>{series.label}</button>)}</div>
-          <div className={styles.energyChart} aria-label={`Full-history chart: ${energySeries.filter(series=>energyVisible.includes(series.key)).map(series=>series.label).join(', ')||'no series selected'}`}
+          <div className={styles.energyChart} aria-label={`Calories and weight chart, ${energyRange==='all'?'all history':`${energyRange} days`}: ${energySeries.filter(series=>energyVisible.includes(series.key)).map(series=>series.label).join(', ')||'no series selected'}`}
             onClick={()=>setSelectedEnergyDate(null)} onPointerMove={()=>setSelectedEnergyDate(null)} onKeyDown={()=>setSelectedEnergyDate(null)}>
             {energyVisible.length&&selectedEnergyHasData?<ResponsiveContainer width="100%" height="100%" initialDimension={{width:680,height:300}}>
-              <LineChart accessibilityLayer data={energyDays} margin={{top:14,right:8,bottom:8,left:0}}>
+              <LineChart key={`${energyRange}:${energyWindow.from}:${energyWindow.through}`} accessibilityLayer data={plottedEnergyDays} margin={{top:14,right:8,bottom:8,left:0}}>
                 {axes}<YAxis yAxisId="calories" hide={!calorieSeriesVisible} width={58} domain={calorieDomain} tick={{fill:"#776b7d",fontSize:11}} axisLine={false} tickLine={false} tickFormatter={n=>Number(n).toLocaleString("en-US")} label={{value:'kcal',position:'insideTopLeft',fill:'#776b7d',fontSize:10,offset:2}}/>
                 {weightVisible&&<YAxis yAxisId="weight" orientation="right" width={52} domain={['auto','auto']} ticks={weightDays?undefined:[]} tick={{fill:'#527fa5',fontSize:11}} axisLine={false} tickLine={false} tickFormatter={n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:1})} label={{value:'lb',position:'insideTopRight',fill:'#527fa5',fontSize:10,offset:2}}/>}
                 {(energyVisible.includes('netKcal')||energyVisible.includes('rollingNetKcal'))&&<ReferenceLine yAxisId="calories" y={0} stroke="#9b88a6" strokeDasharray="4 4"/>}
                 <Tooltip key={selectedEnergyDate??'hover'} content={<EnergyTooltip visible={energyVisible} selectedDay={selectedEnergyDay}/>} active={selectedEnergyDay?true:undefined} defaultIndex={selectedEnergyDay?selectedEnergyIndex:undefined} cursor={selectedEnergyDay?false:undefined} filterNull={false} wrapperStyle={{maxWidth:'calc(100% - 58px)'}}/>
                 {energySeries.filter(series=>energyVisible.includes(series.key)).map(series=><Line key={series.key} yAxisId={series.axis} type="linear" dataKey={series.key} name={series.label} stroke={series.color} strokeWidth={series.key==='rollingNetKcal'?3:series.key==='netKcal'?2.5:2} strokeDasharray={series.dash}
-                  connectNulls={series.key==='weightLb'} dot={props=><EnergyDot {...props} series={series} weightDays={weightDays} selected={selectedEnergyDay?.date===energyDays[props.index]?.date} onSelect={()=>setSelectedEnergyDate(energyDays[props.index].date)}/>} activeDot={selectedEnergyDay?false:{r:6.5,className:styles.energyActiveDot,fill:series.color,stroke:'#fff',strokeWidth:2}} isAnimationActive={false}/>)}
+                  connectNulls={series.key==='weightLb'} dot={props=><EnergyDot {...props} series={series} weightDays={weightDays} selected={selectedEnergyDay?.date===plottedEnergyDays[props.index]?.date} onSelect={()=>setSelectedEnergyDate(plottedEnergyDays[props.index].date)}/>} activeDot={selectedEnergyDay?false:{r:6.5,className:styles.energyActiveDot,fill:series.color,stroke:'#fff',strokeWidth:2}} isAnimationActive={false}/>)}
               </LineChart>
-            </ResponsiveContainer>:<p className={styles.noSeries}>{energyVisible.length?'No known values for the selected series yet. Choose another series above to view available records.':'Choose a calorie or weight series above to show its history.'}</p>}
+            </ResponsiveContainer>:<p className={styles.noSeries}>{energyVisible.length?'No known values for the selected series in this view. Choose another graph view or series.':'Choose a calorie or weight series above to show its history.'}</p>}
           </div>
-          <p className={styles.shareNote}>{energyVisible.includes('rollingNetKcal')?'7-day net total sums eaten − burned for each date and its previous six calendar days. A value requires known intake and full-day burn estimates on all seven days; gaps stay unknown. ':''}{energyVisible.includes('netKcal')?'Daily eaten − burned requires known intake and a full-day burn estimate. ':''}{energyVisible.some(key=>key==='netKcal'||key==='rollingNetKcal')?'The dashed line marks zero. ':''}{calorieSeriesVisible?'Burn is allocated from completed WHOOP cycles; workout calories are not added again. ':''}{weightVisible?(weightDays?`${weightDays} weight ${weightDays===1?'point':'points'} · dated weigh-ins and first observations of changed WHOOP weights. Unchanged WHOOP syncs are omitted.${weightDays>1?' The line connects observations; weights between them remain unknown.':''}`:'No dated weight readings yet. A current profile weight is not backfilled into earlier days.'):''}</p>
+          <p className={styles.shareNote}>{energyVisible.includes('rollingNetKcal')?'7-day net total sums eaten − burned for each date and its previous six calendar days. A value requires known intake and full-day burn estimates on all seven days; gaps stay unknown. ':''}{energyVisible.includes('netKcal')?'Daily eaten − burned requires known intake and a full-day burn estimate. ':''}{energyVisible.some(key=>key==='netKcal'||key==='rollingNetKcal')?'The dashed line marks zero. ':''}{calorieSeriesVisible?'Burn is allocated from completed WHOOP cycles; workout calories are not added again. ':''}{weightVisible?weightNote:''}</p>
         </div>
         <div className={styles.panel}>
           <div className={styles.panelHeader}><div><h3>Daily nutrients</h3><p>Grams · toggle a series below</p></div></div>

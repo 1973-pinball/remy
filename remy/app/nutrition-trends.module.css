@@ -35,6 +35,9 @@
 .root .panel h3 { margin: 0 0 2px; font-size: 14px; font-weight: 650; }
 .root .panelHeader p { color: #82738c; font-size: 11px; margin: 0; }
 .panelHeader>span { font-size: 10px; padding: 4px 7px; border-radius: 5px; background: #f3f0eb; color: #71607c; white-space: nowrap; }
+.graphView { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 12px 0 8px; }
+.graphView>span { color: #6f6177; font-size: 12px; font-weight: 550; }
+.graphRanges button { min-height: 40px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 13px; min-height: 37px; align-items: center; margin: 6px 0 2px; color: #6f6177; font-size: 11px; }
 .legend>span, .legend button { display: inline-flex; align-items: center; gap: 6px; }
 .legend i, .tooltip i { height: 7px; width: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
