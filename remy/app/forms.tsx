@@ -527,6 +527,7 @@ export function MealDialog({
   useEffect(() => () => draftCallback.current?.(false), []);
   useEffect(() => { if (!dirty && !busy && !entry) setFoodDate(date); }, [date, dirty, busy, entry]);
   const meal = entry?.data;
+  const messageTime = useRef(meal?.messageTime ?? null);
   const isCorrection = !!entry?.revision;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -553,7 +554,7 @@ export function MealDialog({
             entry?.localDate,
             meal?.mealTime,
           ),
-          messageTime: meal?.messageTime ?? new Date().toISOString(),
+          messageTime: messageTime.current ?? (messageTime.current = new Date().toISOString()),
           notes: String(f.get("notes")),
           confidence,
           workoutId: run === "none" ? null : run,
@@ -703,7 +704,7 @@ export function MealDialog({
           )}
           <div className="form-actions">
             <button type="button" className="quiet-button" disabled={busy} onClick={onClose}>
-              {presentation === "inline" ? "Clear" : "Cancel"}
+              {presentation === "inline" && !isCorrection ? "Clear" : "Cancel"}
             </button>
             <button disabled={busy} className="primary-button">
               {busy && <LoaderCircle size={16} className="animate-spin" />}

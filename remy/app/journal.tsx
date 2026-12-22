@@ -137,6 +137,7 @@ function JournalContent() {
     [drafts, setDrafts] = useState<any[]>([]);
   const [coachOpened, setCoachOpened] = useState(false);
   const [foodComposerOpened, setFoodComposerOpened] = useState(false);
+  const [foodSession, setFoodSession] = useState(0);
   const [inlineFoodDraft, setInlineFoodDraft] = useState(false);
   const foodComposerRef = useRef<HTMLDivElement>(null);
   const pendingFoodFocus = useRef(false);
@@ -171,6 +172,7 @@ function JournalContent() {
     field.focus({ preventScroll: true });
     pendingFoodFocus.current = false;
   }, [view]);
+  useEffect(() => { focusFoodComposer(); }, [focusFoodComposer]);
   useEffect(() => {
     const updateToday = () => setToday(localDate(new Date(), profile.timezone));
     updateToday();
@@ -318,9 +320,10 @@ function JournalContent() {
     if (v === "Today" || v === "History") window.scrollTo({ top: 0, behavior: "instant" });
   };
   const openFood = () => {
-    if (view === "Today" && (demo || user)) {
+    if (demo || user) {
       pendingFoodFocus.current = true;
-      focusFoodComposer();
+      if (view === "Today") focusFoodComposer();
+      else selectDate(date, "Today");
       return;
     }
     setEditing(null);
@@ -753,7 +756,7 @@ function JournalContent() {
             )}
           </div>
           {(demo || user) && (view === "Today" || foodComposerOpened) && <div ref={foodComposerRef} className={layout.foodComposer} hidden={view !== "Today"}>
-            <LogFoodComposer key={`${user?.id ?? "guest"}:${demo}`} date={date} zone={profile.timezone} records={records} workouts={workouts} demo={demo} authenticated={!!user} onSave={save} onChanged={refresh} onDraftStateChange={setInlineFoodDraft} onReady={focusFoodComposer} />
+            <LogFoodComposer key={`${user?.id ?? "guest"}:${demo}:${foodSession}`} date={date} zone={profile.timezone} records={records} workouts={workouts} demo={demo} authenticated={!!user} onSave={save} onChanged={refresh} onDraftStateChange={setInlineFoodDraft} onReady={focusFoodComposer} />
           </div>}
           {!demo && !user ? loading && <div className="card journal-loading" role="status"><LoaderCircle size={20} className="animate-spin" /><div><strong>Opening your journal</strong><p>Your food, running and recovery records are on their way.</p></div></div> : view === "Today" ? <>
             <section className={layout.nextMeal} aria-labelledby="next-meal-heading">
@@ -818,7 +821,16 @@ function JournalContent() {
       <Toaster position="bottom-right" />
       {utility && <Dialog open onOpenChange={open=>{if(!open)selectDate(date,view);}}>
         <DialogContent className={layout.utilityDialog}><DialogHeader><DialogTitle>{utility === "Connections" ? "Connections" : "Your profile & goals"}</DialogTitle><DialogDescription>{utility === "Connections" ? "Manage your running and recovery sources." : "Preferences that shape your food and training context."}</DialogDescription></DialogHeader>
-          {utility === "Connections" ? <ConnectionsView demo={demo} onImport={()=>{if(demo)toast("Exit sample mode to import your history.");else{setUtility(null);setModal("import");}}} onRefresh={refresh}/> : <SettingsView entries={records} demo={demo} onSave={save} onRefresh={refresh}/>}
+          {utility === "Connections" ? <ConnectionsView demo={demo} onImport={()=>{if(demo)toast("Exit sample mode to import your history.");else{setUtility(null);setModal("import");}}} onRefresh={refresh}/> : <SettingsView entries={records} demo={demo} onSave={save} onRefresh={refresh} onDeleted={() => {
+            refreshVersion.current++;
+            setEntries([]);
+            setFoodSession(current => current + 1);
+            setInlineFoodDraft(false);
+            pendingFoodFocus.current = false;
+            setCoachOpened(false);
+            setEditing(null);
+            setModal(null);
+          }}/>}
         </DialogContent>
       </Dialog>}
 

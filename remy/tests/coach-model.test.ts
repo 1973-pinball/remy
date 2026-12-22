@@ -266,6 +266,32 @@ test('model request uses server authentication, no storage, strict structured ou
   assert.match(body.instructions, /Never describe a new draft as logged, saved, added, updated, corrected or recorded/);
 });
 
+test('direct food logging sends only the current food and date context without earlier journal data', async () => {
+  const records = [
+    entry('meal', 'saved-meal', { ...meal, title: 'PRIVATE_PREVIOUS_MEAL' }),
+    entry('message', 'previous-message', { role: 'user', mode: 'ai-coach', text: 'PRIVATE_PREVIOUS_CONVERSATION' }),
+  ];
+  let sent: Record<string, any> | undefined;
+  const stub: typeof fetch = async (_url, init) => {
+    sent = JSON.parse(String(init?.body));
+    return Response.json(completed(output()));
+  };
+  const current = request({ message: 'A bowl of oats', image: png });
+  await generateCoach(current, buildCoachContext(records, date, now), {
+    apiKey: 'synthetic-key', mode: 'food-log', fetch: stub,
+  });
+  assert.ok(sent);
+  const data = JSON.parse(sent.input[0].content[0].text);
+  assert.deepEqual(data, { journalContext: { selectedDate: date, timezone: DEFAULT_PROFILE.timezone }, currentMessage: current.message });
+  assert.equal(sent.input[0].content[1].image_url, `data:image/png;base64,${png.base64}`);
+  assert.equal(sent.store, false);
+  assert.equal(sent.text.format.strict, true);
+  assert.doesNotMatch(JSON.stringify(sent), /PRIVATE_PREVIOUS_MEAL|PRIVATE_PREVIOUS_CONVERSATION|Draft estimate - review to save/);
+  assert.match(sent.instructions, /Return only action "add" with targetId null/);
+  assert.match(sent.instructions, /date selector is authoritative/);
+  assert.match(sent.instructions, /Do not request review or confirmation/);
+});
+
 test('invalid model configuration fails before any provider call', async () => {
   let called = false;
   const stub: typeof fetch = async () => { called = true; return Response.json(completed(output())); };

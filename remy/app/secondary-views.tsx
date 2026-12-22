@@ -175,7 +175,7 @@ export function ConnectionsView({ demo, onImport, onRefresh }: { demo: boolean; 
   </>;
 }
 
-export function SettingsView({ entries, demo, onSave, onRefresh }: { entries: Entry[]; demo: boolean; onSave: (record: SaveRecord) => Promise<void>; onRefresh: () => Promise<void> }) {
+export function SettingsView({ entries, demo, onSave, onRefresh, onDeleted }: { entries: Entry[]; demo: boolean; onSave: (record: SaveRecord) => Promise<void>; onRefresh: () => Promise<void>; onDeleted: () => void }) {
   const profile = profileOf(entries);
   const profileEntry = entries.find(entry => entry.kind === 'profile' && !entry.deleted);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -191,6 +191,7 @@ export function SettingsView({ entries, demo, onSave, onRefresh }: { entries: En
       const response = await fetch('/api/journal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'deleteAll', confirmation }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not delete the journal.');
+      onDeleted();
       await onRefresh(); setDeleteOpen(false); setConfirmation(''); setNotice('Your stored journal and saved source connections have been deleted. Your sign-in account remains.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not delete the journal.'); }
     finally { setBusy(false); }
