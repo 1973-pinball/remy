@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import dynamic from "next/dynamic";
 import { Brand } from "@/components/brand";
 import {
   Sun,
@@ -12,7 +13,6 @@ import {
   Sparkles,
   CalendarDays,
   Upload,
-  Check,
   Pencil,
   Bookmark,
   ShieldCheck,
@@ -20,6 +20,8 @@ import {
   Info,
   ChevronLeft,
   ChevronRight,
+  LoaderCircle,
+  RefreshCw,
 } from "lucide-react";
 import {
   SidebarProvider,
@@ -52,15 +54,12 @@ import {
   type SaveRecord,
 } from "./forms";
 import { TrainingView, ConnectionsView, SettingsView } from "./secondary-views";
-import { CoachView } from "./coach";
-import { LogFoodDialog } from "./log-food";
 import { HistoricalNutritionTable, HistoricalSummaryNotice } from "./historical-nutrition";
-import { NutritionTrends } from "./nutrition-trends";
 import { TodayOverview } from "./today-overview";
-import { HistoryExertion } from "./history-exertion";
+import { JournalSectionBoundary } from "./journal-section-boundary";
 import { MealPhoto } from "./meal-photo";
 import { COACH_TARGETS } from "@/lib/coach-context";
-import { boundedJournalDate, journalDestination, type JournalView, type JournalUtility } from "@/lib/journal-navigation";
+import { boundedJournalDate, journalDateAfterRollover, journalDestination, type JournalView, type JournalUtility } from "@/lib/journal-navigation";
 import layout from "./journal-layout.module.css";
 import { ownedDeviceDrafts, claimUnassignedDeviceDrafts } from "@/lib/device-drafts";
 import { nextMealSuggestion } from "@/lib/next-meal";
@@ -77,6 +76,11 @@ import {
 } from "@/lib/domain";
 import { sampleEntries } from "@/lib/fixtures";
 import { insights, type InsightItem } from "@/lib/insights";
+const loadingSection = () => <div className="card journal-loading" role="status"><LoaderCircle size={20} className="animate-spin" /> Loading your view…</div>;
+const NutritionTrends = dynamic(() => import("./nutrition-trends").then(module => module.NutritionTrends), { loading: loadingSection });
+const HistoryExertion = dynamic(() => import("./history-exertion").then(module => module.HistoryExertion), { loading: loadingSection });
+const CoachView = dynamic(() => import("./coach").then(module => module.CoachView), { loading: loadingSection });
+const LogFoodDialog = dynamic(() => import("./log-food").then(module => module.LogFoodDialog), { loading: loadingSection });
 type View = JournalView;
 const nav = [
   ["Today", Sun],
@@ -130,16 +134,42 @@ function JournalContent() {
     >(null),
     [editing, setEditing] = useState<Entry<any> | null>(null),
     [drafts, setDrafts] = useState<any[]>([]);
+  const [coachOpened, setCoachOpened] = useState(false);
+  const [today, setToday] = useState(() => localDate());
+  const previousToday = useRef(today);
   const ownedDrafts = ownedDeviceDrafts(drafts, user?.id ?? null);
   const hasUnassignedDrafts = !!user && drafts.some((draft) => draft && draft.ownerId == null);
   const records = demo ? demoEntries : entries,
     summary = useMemo(() => summarize(records, date), [records, date]),
     nextMeal = useMemo(() => nextMealSuggestion(summary), [summary]),
-    brief = useMemo(() => insights(records, date), [records, date]),
+    brief = useMemo(() => section === "insights" ? insights(records, date) : null, [records, date, section]),
     profile = summary.profile,
     workouts = ofKind<Workout>(records, "workout"),
     savedMeals = ofKind<Meal>(records, "savedMeal");
-  const today = localDate(new Date(), profile.timezone);
+  useEffect(() => {
+    const updateToday = () => setToday(localDate(new Date(), profile.timezone));
+    updateToday();
+    const timer = window.setInterval(updateToday, 30000);
+    window.addEventListener("focus", updateToday);
+    document.addEventListener("visibilitychange", updateToday);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", updateToday);
+      document.removeEventListener("visibilitychange", updateToday);
+    };
+  }, [profile.timezone]);
+  useEffect(() => {
+    if (modal || utility) return;
+    const nextDate = journalDateAfterRollover(date, previousToday.current, today);
+    previousToday.current = today;
+    if (nextDate === date) return;
+    setDate(nextDate);
+    const url = new URL(window.location.href);
+    url.searchParams.set("date", nextDate);
+    url.searchParams.delete("record");
+    url.hash = "";
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, [today, date, modal, utility]);
   const clearPrivateView = useCallback(() => {
     refreshVersion.current++;
     setEntries([]);
@@ -160,7 +190,7 @@ function JournalContent() {
     const version = ++refreshVersion.current;
     setLoading(true);
     try {
-      const r = await fetch("/api/journal?date=" + date, { cache: "no-store" });
+      const r = await fetch("/api/journal", { cache: "no-store", signal: AbortSignal.timeout(20000) });
       if (version !== refreshVersion.current) return;
       requireActiveSession(r);
       const data = await r.json();
@@ -170,11 +200,11 @@ function JournalContent() {
       setUser(data.user);
       setConnectionError("");
     } catch (e) {
-      if (version === refreshVersion.current) setConnectionError((e as Error).message);
+      if (version === refreshVersion.current) setConnectionError(e instanceof Error && e.name === "TimeoutError" ? "Your journal is taking longer than expected. Please try again." : (e as Error).message);
     } finally {
       if (version === refreshVersion.current) setLoading(false);
     }
-  }, [date, requireActiveSession]);
+  }, [requireActiveSession]);
   useEffect(() => {
     const url = new URL(window.location.href);
     const destination = journalDestination(url.searchParams.get("view"));
@@ -182,7 +212,8 @@ function JournalContent() {
     setUtility(destination.utility ?? journalDestination(url.searchParams.get("utility")).utility);
     setSection(destination.section);
     const day = url.searchParams.get("date");
-    const bounded = boundedJournalDate(day);
+    const defaultToToday = destination.view === "Today" && !destination.section && !url.searchParams.has("record");
+    const bounded = boundedJournalDate(defaultToToday ? null : day);
     setDate(bounded);
     if (day && day !== bounded) { url.searchParams.set("date", bounded); window.history.replaceState(null, "", url.pathname + url.search + url.hash); }
     setDemoEntries(sampleEntries(localDate()));
@@ -196,6 +227,9 @@ function JournalContent() {
   useEffect(() => {
     if (!demo) void refresh();
   }, [refresh, demo]);
+  useEffect(() => {
+    if (section === "coach") setCoachOpened(true);
+  }, [section]);
   useEffect(() => {
     if (demo) return;
     let lastCheck = 0;
@@ -231,6 +265,9 @@ function JournalContent() {
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   }, [date, profile.timezone, today]);
   const selectDate = (requestedDate: string, selectedView: string = view, recordId?: string) => {
+    const currentToday = localDate(new Date(), profile.timezone);
+    previousToday.current = currentToday;
+    setToday(currentToday);
     const selectedDate = boundedJournalDate(requestedDate, profile.timezone);
     const destination = journalDestination(selectedView);
     setDate(selectedDate);
@@ -248,7 +285,15 @@ function JournalContent() {
     u.hash = recordId ? encodeURIComponent(recordId) : "";
     window.history.replaceState(null, "", u.pathname + u.search + u.hash);
   };
-  const go = (v: string) => selectDate(date, v);
+  const go = (v: string) => {
+    selectDate(v === "Today" ? localDate(new Date(), profile.timezone) : date, v);
+    if (v === "Today" || v === "History") window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const openFood = () => { setEditing(null); setModal("meal"); };
+  const openHistorySection = (target: "food" | "training", id: string) => {
+    setSection(target);
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+  };
   const recordDraft = (r: SaveRecord) => {
     const draft = {
       ...r,
@@ -351,7 +396,7 @@ function JournalContent() {
             </span>
             <div className="meal-info">
               <div>
-                <span className="eyebrow">{m.data.mealType}</span>
+                {m.data.mealType === "Run fuel" && <span className="eyebrow">Running fuel</span>}
                 <span className="mini-tag">{m.data.confidence}</span>
                 {m.source === "remy-etl" && (
                   <span className="mini-tag">REMY ETL</span>
@@ -363,7 +408,7 @@ function JournalContent() {
                 {number(m.data.carbs, " g")} · F {number(m.data.fat, " g")} ·
                 Fiber {number(m.data.fiber, " g")}
               </p>
-              {m.data.workoutId && (
+              {(m.data.workoutId || m.data.mealType === "Run fuel") && (
                 <small>Run fuel · included once in daily intake</small>
               )}
               {m.data.photoId && <MealPhoto entryId={m.id} title={m.data.title} />}
@@ -522,6 +567,7 @@ function JournalContent() {
               <SidebarMenuItem key={label}>
                 <SidebarMenuButton
                   isActive={view === label}
+                  aria-current={view === label ? "page" : undefined}
                   onClick={() => go(label)}
                 >
                   <Icon />
@@ -603,11 +649,8 @@ function JournalContent() {
               <p>{view === "Today" ? "Your next meal, daily totals, and running — together." : "Food, ETL preferences, running and recovery over time."}</p>
             </div>
             <button
-              className="primary-button"
-              onClick={() => {
-                setEditing(null);
-                setModal("meal");
-              }}
+              className="primary-button desktop-log-button"
+              onClick={openFood}
             >
               <Plus size={18} />
               Log food or photo
@@ -619,14 +662,13 @@ function JournalContent() {
               exploring Remy Mux. They are not your data and won’t be saved.
             </div>
           ) : connectionError ? (
-            <div className="notice setup-notice">
+            <div className="notice setup-notice" role="alert">
               <Info size={18} />
               <span>{connectionError}</span>
-              <a href="/login" className="text-button">
-                Set up sign-in
-              </a>
+              {!user && <a href="/login" className="text-button">Sign in</a>}
+              <button className="text-button" disabled={loading} onClick={() => void refresh()}><RefreshCw size={15} /> {loading ? "Retrying…" : "Try again"}</button>
             </div>
-          ) : loading ? <p className="microcopy">Refreshing your records…</p> : null}
+          ) : loading && user ? <p className="microcopy" role="status">Refreshing your records…</p> : null}
           <div className="date-toolbar">
             <div>
               <button
@@ -651,6 +693,7 @@ function JournalContent() {
               </button>
               <button
                 className="text-button"
+                disabled={date === today}
                 onClick={() => selectDate(localDate(new Date(), profile.timezone))}
               >
                 Today
@@ -673,7 +716,7 @@ function JournalContent() {
               </button>
             )}
           </div>
-          {view === "Today" ? <>
+          {!demo && !user ? loading && <div className="card journal-loading" role="status"><LoaderCircle size={20} className="animate-spin" /><div><strong>Opening your journal</strong><p>Your food, running and recovery records are on their way.</p></div></div> : view === "Today" ? <>
             <section className={layout.nextMeal} aria-labelledby="next-meal-heading">
               <div><p className="eyebrow"><Sparkles size={14} /> WHAT TO EAT NEXT</p>
                 <h2 id="next-meal-heading">{nextMeal.title}</h2>
@@ -685,17 +728,20 @@ function JournalContent() {
             <TodayOverview records={records} date={date} onAdjust={() => setModal("day")} onConnections={() => go("Connections")} />
             <details id="ask-remy" className={`card ${layout.disclosure}`} open={section === "coach"} onToggle={e => { if(!e.currentTarget.open && section === "coach") setSection(null); }}>
               <summary onClick={e => { e.preventDefault(); setSection(section === "coach" ? null : "coach"); }}><span><MessageCircle size={18}/> Ask Remy <small>Personal guidance, photos & meal review</small></span></summary>
-              <CoachView compact key={`${user?.id ?? "signed-out"}:${date}:${demo}`} records={records} date={date} demo={demo} authenticated={!!user} onChanged={refresh}/>
+              {(coachOpened || section === "coach") && <CoachView compact key={`${user?.id ?? "signed-out"}:${date}:${demo}`} records={records} date={date} demo={demo} authenticated={!!user} onChanged={refresh}/>}
             </details>
             {(meals.length > 0 || summary.nutritionSource === "historical-summary") && <details className={`card ${layout.disclosure}`}>
               <summary><span><Utensils size={18}/> Food recorded <small>{meals.length ? `${meals.length} meals` : "Historical daily estimate"}</small></span></summary>
               {summary.historicalSummary && <HistoricalSummaryNotice entry={summary.historicalSummary} active={summary.nutritionSource === "historical-summary"}/>}
               {mealList(meals)}
-              <div className="completion-row"><button className="quiet-button" onClick={() => void saveDay({...summary.day, complete:!summary.day.complete}).catch(e => toast.error(e.message))}><Check size={15}/>{summary.day.complete ? "Reopen food log" : "Mark food log complete"}</button><button className="text-button" onClick={() => go("Food")}>Food history & ETL</button></div>
+              <div className="completion-row"><button className="text-button" onClick={() => go("Food")}>Food history & ETL</button></div>
             </details>}
           </> : <>
+            <nav className={layout.historyNav} aria-label="History sections"><span>Jump to</span><button onClick={() => openHistorySection("food", "food-journal")}><Utensils size={16} /> Food journal</button><button onClick={() => openHistorySection("training", "running-journal")}><Footprints size={16} /> Running & plans</button></nav>
+            <JournalSectionBoundary key={`${demo}:${user?.id ?? "signed-out"}`}>
             <NutritionTrends records={records} selectedDate={date} onOpenDate={historyDate => selectDate(historyDate,"Food")}/>
             <HistoryExertion records={records} selectedDate={date}/>
+            </JournalSectionBoundary>
             {etlPanel()}
             <details className={`card ${layout.disclosure}`}>
               <summary><span><CalendarDays size={18}/> Imported source summaries <small>Original daily estimates</small></span></summary>
@@ -704,20 +750,20 @@ function JournalContent() {
             <details id="food-journal" className={`card ${layout.disclosure}`} open={section === "food"} onToggle={e => { if(!e.currentTarget.open && section === "food")setSection(null); }}>
               <summary onClick={e => {e.preventDefault();setSection(section === "food" ? null : "food");}}><span><Utensils size={18}/> Food journal <small>{date} · {meals.length} meals</small></span></summary>
               {summary.historicalSummary && <HistoricalSummaryNotice entry={summary.historicalSummary} active={summary.nutritionSource === "historical-summary"}/>}{mealList(meals)}
-              <div className="completion-row"><button className="quiet-button" onClick={() => void saveDay({...summary.day,complete:!summary.day.complete}).catch(e=>toast.error(e.message))}><Check size={15}/>{summary.day.complete ? "Reopen food log" : "Mark food log complete"}</button><button className="text-button" onClick={() => setModal("day")}>Daily target</button></div>
+              <div className="completion-row"><button className="text-button" onClick={() => setModal("day")}>Daily target</button></div>
               {savedMeals.length > 0 && <div className={layout.savedMeals}><h3>Reusable meals</h3><div className="saved-meals">{savedMeals.map(m => <button className="quiet-button" key={m.id} onClick={() => {setEditing({...m,id:crypto.randomUUID(),kind:"meal",localDate:date,revision:0,data:{...m.data,photoId:undefined,mealTime:null,messageTime:null,workoutId:null}});setModal("meal");}}><Plus size={15}/>{m.data.title}</button>)}</div></div>}
             </details>
-            <details className={`card ${layout.disclosure}`} open={section === "training"} onToggle={e=>{if(!e.currentTarget.open&&section === "training")setSection(null);}}>
+            <details id="running-journal" className={`card ${layout.disclosure}`} open={section === "training"} onToggle={e=>{if(!e.currentTarget.open&&section === "training")setSection(null);}}>
               <summary onClick={e=>{e.preventDefault();setSection(section === "training" ? null : "training");}}><span><Footprints size={18}/> Running & plans <small>Browse or add activity</small></span></summary>
-              <TrainingView entries={records} date={date} onEdit={(entry,planned)=>{setEditing(entry??null);setModal(planned?"plan":"run");}} onSave={save}/>
+              {section === "training" && <TrainingView entries={records} date={date} onEdit={(entry,planned)=>{setEditing(entry??null);setModal(planned?"plan":"run");}} onSave={save}/>}
             </details>
             <details className={`card ${layout.disclosure}`} open={section === "insights"} onToggle={e=>{if(!e.currentTarget.open&&section === "insights")setSection(null);}}>
               <summary onClick={e=>{e.preventDefault();setSection(section === "insights" ? null : "insights");}}><span><Sparkles size={18}/> More context <small>Fueling, observations & sources</small></span></summary>
-              <div className={layout.historyDetail}><h3>{brief.headline.title}</h3><p>{brief.headline.body}</p>{citations(brief.headline)}
+              {brief && <div className={layout.historyDetail}><h3>{brief.headline.title}</h3><p>{brief.headline.body}</p>{citations(brief.headline)}
                 {[...brief.actions,...brief.observations].map(item=><article key={item.id}><h3>{item.title}</h3><p>{item.body}</p>{citations(item)}{item.references.map(reference=><a className="reference-link" key={reference.url} href={reference.url} target="_blank" rel="noreferrer">{reference.title} ↗</a>)}</article>)}
                 <article><h3>Carbohydrate context</h3><p>{summary.carbs.reason}</p><p>{summary.carbs.range ? `${summary.carbs.range[0]}–${summary.carbs.range[1]} g/day is a broad training reference, not a required quota.` : "Confirm your current weight in your profile to personalize gram references."}</p></article>
                 <details><summary>Coverage and limitations</summary>{brief.limitations.map(note=><p key={note}>{note}</p>)}<SourceLine entries={records.filter(e=>summary.inputs.some(i=>i.id===e.id))}/></details>
-              </div>
+              </div>}
             </details>
           </>}
           <footer className="page-footer">
@@ -726,6 +772,10 @@ function JournalContent() {
           </footer>
         </div>
       </main>
+      <nav className={layout.mobileNav} aria-label="Journal navigation">
+        {nav.map(([label, Icon]) => <button key={label} aria-current={view === label ? "page" : undefined} onClick={() => go(label)}><Icon size={20} /><span>{label}</span></button>)}
+        <button className={layout.mobileLog} onClick={openFood}><Plus size={21} /><span>Log food</span></button>
+      </nav>
       <Toaster position="bottom-right" />
       {utility && <Dialog open onOpenChange={open=>{if(!open)selectDate(date,view);}}>
         <DialogContent className={layout.utilityDialog}><DialogHeader><DialogTitle>{utility === "Connections" ? "Connections" : "Your profile & goals"}</DialogTitle><DialogDescription>{utility === "Connections" ? "Manage your running and recovery sources." : "Preferences that shape your food and training context."}</DialogDescription></DialogHeader>

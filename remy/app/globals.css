@@ -91,7 +91,7 @@ button {
 }
 button:disabled {
   opacity: 0.5;
-  cursor: wait;
+  cursor: not-allowed;
 }
 a {
   text-decoration: none;
@@ -657,6 +657,7 @@ a:focus-visible {
 }
 .date-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   margin: 0 0 21px;
@@ -671,9 +672,13 @@ a:focus-visible {
   width: 153px;
   font-size: 13px;
   background: white;
-  height: 34px;
+  height: 44px;
 }
 .date-toolbar > div > button:not(.text-button) {
+  min-height: 44px;
+  min-width: 44px;
+  display: grid;
+  place-items: center;
   padding: 7px;
   border: 1px solid #e7e4e1;
   border-radius: 6px;
@@ -682,6 +687,8 @@ a:focus-visible {
 }
 .date-toolbar .text-button {
   font-size: 13px;
+  min-height: 44px;
+  padding-inline: 6px;
 }
 .notice.setup-notice {
   border: 1px solid #e8dfc7;
@@ -801,11 +808,23 @@ a:focus-visible {
   margin-top: 12px;
 }
 .meal-end button {
-  padding: 4px;
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 8px;
   color: #81718b;
   background: transparent;
   border: 0;
 }
+.meal-end button:hover { background: #f2ecf5; border-radius: 8px; color: #493154; }
+.meal-info h3 { overflow-wrap: anywhere; }
+.journal-loading { display: flex; align-items: center; gap: 14px; min-height: 140px; margin-top: 20px; color: #65516e; }
+.journal-loading svg { flex: none; }
+.journal-loading strong { color: #493154; font-weight: 600; }
+.journal-loading p, .journal-load-error p { margin: 5px 0 0; color: #796981; font-size: 13px; line-height: 1.6; }
+.journal-load-error h2 { font-size: 20px; }
+.journal-load-error button { margin-top: 16px; }
 .calorie-detail {
   display: flex;
   align-items: center;
@@ -1345,11 +1364,27 @@ a:focus-visible {
   }
   .topbar-actions {
     gap: 7px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
   }
   .topbar-actions .quiet-button {
     font-size: 12px;
     padding: 7px 10px;
+    min-height: 40px;
   }
+  .topbar { min-height: 62px; height: auto; padding-block: 9px; gap: 10px; }
+  .topbar>div:first-child { flex: none; }
+  .topbar [data-sidebar=trigger] { min-width: 44px; min-height: 44px; }
+  .workspace>.page-content { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .page-heading>.desktop-log-button { display: none; }
+  .page-heading { margin-bottom: 18px; }
+  .notice.demo-notice { font-size: 12px; padding-block: 10px; gap: 8px; margin-bottom: 14px; }
+  .meal-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+  .meal-row>.meal-icon { display: none; }
+  .meal-end button { min-width: 44px; min-height: 44px; }
+  .meal-end>div { gap: 2px; margin-top: 7px; }
+  .form-dialog input:not([type=checkbox]), .form-dialog textarea, .form-dialog select { font-size: 16px; }
   .setup-notice {
     flex-wrap: wrap;
   }
@@ -1362,13 +1397,18 @@ a:focus-visible {
   }
   .date-toolbar > div {
     gap: 4px;
+    min-width: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px auto;
   }
   .date-toolbar .text-button {
     font-size: 12px;
   }
   .date-toolbar input {
-    width: 137px;
-    font-size: 12px;
+    width: 100%;
+    min-width: 0;
+    font-size: 16px;
   }
   .food-summary {
     display: grid;

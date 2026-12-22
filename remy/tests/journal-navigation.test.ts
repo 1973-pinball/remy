@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boundedJournalDate, journalDestination } from '../lib/journal-navigation';
+import { boundedJournalDate, journalDateAfterRollover, journalDestination } from '../lib/journal-navigation';
 test('legacy journal links retain their destination within two primary views',()=>{
  assert.deepEqual(journalDestination('Food'),{view:'History',utility:null,section:'food'});
  assert.deepEqual(journalDestination('Training'),{view:'History',utility:null,section:'training'});
@@ -17,4 +17,11 @@ test('future navigation and invalid dates clamp to today in the profile timezone
  assert.equal(boundedJournalDate('2026-11-03','America/New_York',now),'2026-11-03');
  assert.equal(boundedJournalDate('2026-10-31','America/New_York',now),'2026-10-31');
  assert.equal(boundedJournalDate('2026-11-03','America/New_York',new Date('2026-11-03T02:00:00Z')),'2026-11-02');
+});
+
+test('the active date follows midnight and year changes while historical dates stay selected', () => {
+ assert.equal(journalDateAfterRollover('2026-12-22', '2026-12-22', '2026-12-23'), '2026-12-23');
+ assert.equal(journalDateAfterRollover('2026-12-31', '2026-12-31', '2027-01-01'), '2027-01-01');
+ assert.equal(journalDateAfterRollover('2026-12-15', '2026-12-22', '2026-12-23'), '2026-12-15');
+ assert.equal(journalDateAfterRollover('2026-12-22', '2026-12-22', '2026-12-22'), '2026-12-22');
 });

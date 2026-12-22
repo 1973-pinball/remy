@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, LoaderCircle, Sparkles, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -25,7 +26,6 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [keepPhoto, setKeepPhoto] = useState(true);
-  const [consent, setConsent] = useState(false);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -65,7 +65,7 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
   }
   async function generate(event: FormEvent) {
     event.preventDefault();
-    if (lock.current || !available || !consent || photoBusy || (!photo && !notes.trim())) return;
+    if (lock.current || !available || photoBusy || (!photo && !notes.trim())) return;
     lock.current = true; setBusy(true); setError('');
     const message = notes.trim() || 'Estimate the food I ate in this photo as a meal draft. Ask if the portion is unclear.';
     if (!pending.current || pending.current.date !== mealDate || pending.current.message !== message || pending.current.image?.base64 !== photo?.base64)
@@ -89,6 +89,10 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
       if (!mounted.current) return;
       setEstimate(current => current ? { ...current, proposals: current.proposals.map(entry => entry.id === proposal.id ? result.proposal : entry) } : current);
       await onChanged();
+      if (decision === 'save') {
+        toast('Food saved to your journal');
+        if (estimate?.proposals.every(entry => entry.id === proposal.id || entry.data.status !== 'pending')) onClose();
+      }
     } finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
   if (manual) return <MealDialog entry={null} date={mealDate} zone={zone} workouts={workouts} onSave={onSave} onClose={onClose} />;
@@ -101,8 +105,8 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
         {disabled && <p className="muted" role="status">{!authenticated ? 'Sign in to use photo estimates.' : available === null ? 'Checking photo estimates…' : 'AI estimates are unavailable. You can still enter a meal yourself.'}</p>}
         <form onSubmit={generate} className={styles.form}>
           <fieldset disabled={disabled || busy || photoBusy}>
-            <Field label="Date eaten"><Input type="date" required value={mealDate} onChange={event => { setMealDate(event.target.value); pending.current = null; }} /></Field>
             <Field label="Food and portions (optional with a photo)"><Textarea rows={3} maxLength={6000} value={notes} onChange={event => setNotes(event.target.value)} placeholder="For example: I ate this whole bowl, with 1 cup of rice and 200 g of tofu. Dressing was on the side." /></Field>
+            <div className={styles.dateRow}><Field label="Date eaten"><Input type="date" required value={mealDate} onChange={event => { setMealDate(event.target.value); pending.current = null; }} /></Field><p>Meals, snacks and running fuel all go here.</p></div>
             <button type="button" className={`quiet-button ${styles.choose}`} onClick={() => input.current?.click()}><Camera size={20} /> {photo ? 'Change photo' : 'Add a food photo'}</button>
             <input ref={input} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose a food photo" onChange={event => void choosePhoto(event.target.files?.[0])} />
           </fieldset>
@@ -112,17 +116,17 @@ export function LogFoodDialog({ date, zone, records, workouts, demo, authenticat
             <img src={`data:${photo.mimeType};base64,${photo.base64}`} alt="Selected food photo" />
             <button type="button" className="quiet-button" disabled={busy} onClick={clearPhoto} aria-label="Remove food photo"><X size={16} /></button>
           </div>}
-          <label className="check-row"><input type="checkbox" checked={consent} disabled={disabled || busy} onChange={event => setConsent(event.target.checked)} /><span>Share this food description, photo and relevant journal context with OpenAI for an estimate. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></span></label>
+          <p className={styles.sharing}>By choosing Estimate food, you share this description, any photo and relevant journal context with OpenAI. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></p>
           {error && <p className="error" role="alert">{error}</p>}
-          <button className="primary-button" disabled={disabled || busy || photoBusy || !consent || (!photo && !notes.trim())}>{busy ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />} {busy ? 'Estimating…' : 'Estimate meal'}</button>
+          <button className="primary-button" disabled={disabled || busy || photoBusy || (!photo && !notes.trim())}>{busy ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />} {busy ? 'Estimating…' : 'Estimate food'}</button>
         </form>
       </>}
       {estimate && <div className={styles.review}>
-        <p className={styles.reply}>{estimate.message.data.text}</p>
+        {estimate.proposals.length ? <details className={styles.estimateNotes}><summary>Estimate notes</summary><p className={styles.reply}>{estimate.message.data.text}</p></details> : <p className={styles.reply}>{estimate.message.data.text}</p>}
         {photo && <div className={styles.retention}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={`data:${photo.mimeType};base64,${photo.base64}`} alt="Photo used for this meal estimate" />
-          <label className="check-row"><input type="checkbox" checked={keepPhoto} disabled={busy} onChange={event => setKeepPhoto(event.target.checked)} /><span>Keep this photo privately with each meal I save. Unsaved photo bytes are discarded when this window closes.</span></label>
+          <div><p className={styles.sharing}>{keepPhoto ? 'This photo will be kept privately with the food you save.' : 'This photo won’t be attached to further saves. Photos already saved stay in your journal.'}</p><button type="button" className="text-button" disabled={busy} onClick={() => setKeepPhoto(!keepPhoto)}>{keepPhoto ? 'Don’t keep the photo' : 'Keep the photo'}</button></div>
         </div>}
         {estimate.proposals.map(proposal => <MealDraft key={proposal.id} entry={proposal} original={records.find(entry => entry.id === proposal.data.targetId) as Entry<Meal> | undefined} timezone={zone} disabled={busy} onDecision={decide} />)}
         {error && <p className="error" role="alert">{error}</p>}

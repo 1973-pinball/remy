@@ -28,6 +28,7 @@ import {
   type Plan,
 } from "@/lib/domain";
 import { localClock, formInstant } from "@/lib/form-time";
+import { classifyLoggedFood, isDedicatedRunFuel } from "@/lib/food-logging";
 import { milesFromMeters, milesInputValue, metersFromMilesInput } from "@/lib/run-distance";
 import type { Candidate, ImportPreview } from "@/lib/imports";
 export type SaveRecord = {
@@ -501,7 +502,8 @@ export function MealDialog({
   onSave: (r: SaveRecord) => Promise<void>;
   onClose: () => void;
 }) {
-  const [type, setType] = useState(entry?.data.mealType ?? "Dinner"),
+  const [title, setTitle] = useState(entry?.data.title ?? ""),
+    [foodDate, setFoodDate] = useState(entry?.localDate ?? date),
     [confidence, setConfidence] = useState(
       entry?.data.confidence ?? "estimate",
     ),
@@ -525,9 +527,9 @@ export function MealDialog({
         kind: "meal",
         localDate: mealDate,
         revision: entry?.revision || undefined,
-        data: {
+        data: classifyLoggedFood({
           title: String(f.get("title")),
-          mealType: type,
+          mealType: meal?.mealType ?? "Food",
           mealTime: formInstant(
             mealDate,
             time,
@@ -546,7 +548,7 @@ export function MealDialog({
           fat: num(f.get("fat")),
           fiber: num(f.get("fiber")),
           etl,
-        },
+        }),
       });
       onClose();
     } catch (e) {
@@ -556,7 +558,7 @@ export function MealDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
       <DialogContent className="form-dialog">
         <DialogHeader>
           <DialogTitle>
@@ -574,43 +576,41 @@ export function MealDialog({
               name="title"
               required
               maxLength={300}
-              defaultValue={meal?.title}
+              value={title}
+              onChange={event => setTitle(event.target.value)}
               placeholder="Chickpea bowl, cooked greens, and rice"
             />
           </Field>
-          <div className="form-grid">
-            <Field label="Meal">
-              <Choice
-                label="Meal"
-                value={type}
-                onChange={setType}
-                options={["Breakfast", "Lunch", "Dinner", "Snack", "Run fuel"]}
-              />
-            </Field>
-            <Field label="Food date">
-              <Input
-                name="date"
-                type="date"
-                required
-                defaultValue={entry?.localDate ?? date}
-              />
-            </Field>
-            <Field label="Time eaten (optional)">
-              <Input
-                name="time"
-                type="time"
-                defaultValue={localClock(meal?.mealTime, zone)}
-              />
-            </Field>
-            <Field label="Nutrition source">
-              <Choice
-                label="Nutrition source"
-                value={confidence}
-                onChange={(v) => setConfidence(v as Meal["confidence"])}
-                options={["label", "recipe", "estimate", "unknown"]}
-              />
-            </Field>
-          </div>
+          {isDedicatedRunFuel(title) && <p className="microcopy">Recognized as running fuel. Its calories are included once in your food totals.</p>}
+          <details className="form-details">
+            <summary>Date & details · {foodDate}</summary>
+            <div className="form-grid">
+              <Field label="Food date">
+                <Input
+                  name="date"
+                  type="date"
+                  required
+                  value={foodDate}
+                  onChange={event => setFoodDate(event.target.value)}
+                />
+              </Field>
+              <Field label="Time eaten (optional)">
+                <Input
+                  name="time"
+                  type="time"
+                  defaultValue={localClock(meal?.mealTime, zone)}
+                />
+              </Field>
+              <Field label="Nutrition source">
+                <Choice
+                  label="Nutrition source"
+                  value={confidence}
+                  onChange={(v) => setConfidence(v as Meal["confidence"])}
+                  options={["label", "recipe", "estimate", "unknown"]}
+                />
+              </Field>
+            </div>
+          </details>
           <div className="form-grid nutrients">
             {(["calories", "carbs", "protein", "fat", "fiber"] as const).map(
               (k) => (
@@ -655,41 +655,44 @@ export function MealDialog({
               ))}
             </div>
           </details>
-          <Field label="Link to a completed run">
-            <Select value={run} onValueChange={setRun}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">No linked run</SelectItem>
-                {workouts.map((w) => (
-                  <SelectItem key={w.id} value={w.id}>
-                    {w.localDate} · {w.data.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Portions, recipe, or correction notes">
-            <Textarea
-              name="notes"
-              defaultValue={meal?.notes ?? ""}
-              maxLength={2000}
-              placeholder="Portion sizes and anything uncertain"
-            />
-          </Field>
+          <details className="form-details">
+            <summary>Notes & optional run link</summary>
+            <Field label="Link to a completed run (optional)">
+              <Select value={run} onValueChange={setRun}>
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No linked run</SelectItem>
+                  {workouts.map((w) => (
+                    <SelectItem key={w.id} value={w.id}>
+                      {w.localDate} · {w.data.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Portions, recipe, or correction notes">
+              <Textarea
+                name="notes"
+                defaultValue={meal?.notes ?? ""}
+                maxLength={2000}
+                placeholder="Portion sizes and anything uncertain"
+              />
+            </Field>
+          </details>
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
           <div className="form-actions">
-            <button type="button" className="quiet-button" onClick={onClose}>
+            <button type="button" className="quiet-button" disabled={busy} onClick={onClose}>
               Cancel
             </button>
             <button disabled={busy} className="primary-button">
               {busy && <LoaderCircle size={16} className="animate-spin" />}
-              {isCorrection ? "Save correction" : "Save meal"}
+              {isCorrection ? "Save correction" : "Save food"}
             </button>
           </div>
         </form>
@@ -847,7 +850,7 @@ export function DayDialog({
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Today’s calorie adjustment</DialogTitle>
+          <DialogTitle>Daily calorie adjustment</DialogTitle>
           <DialogDescription>
             Your baseline is a chosen starting point. Exercise is never added
             automatically.

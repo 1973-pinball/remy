@@ -14,6 +14,14 @@ export function exertionHistory(records: Entry[], through: string, range: number
   const firstRunDate = datedRuns.map(run=>run.localDate!).sort()[0];
   const firstRollingDate = firstRunDate ? addDays(firstRunDate,6) : null;
   const zone = profileOf(records).timezone;
+  // A cycle has one recovery date, independent of the selected chart date.
+  // Attribute it once before walking the timeline; projecting every saved
+  // cycle for every day makes opening a long history block the browser.
+  const recoveryByDate = new Map<string, Entry[]>();
+  for (const entry of ofKind<Recovery>(records, 'recovery')) {
+    const date = recoveryContext(entry, through, zone, now).recoveryDate;
+    if (date) recoveryByDate.set(date, [...(recoveryByDate.get(date) ?? []), entry as unknown as Entry]);
+  }
   return Array.from({length: range}, (_, index) => {
     const date = addDays(through, index - range + 1), today = runs.filter(workout => workout.localDate === date);
     const distances = today.map(workout => workout.data.distanceMeters).filter(knownDistance);
@@ -25,7 +33,7 @@ export function exertionHistory(records: Entry[], through: string, range: number
     // display window. No-run dates add zero; unknown run distances invalidate it.
     const rollingMiles7Day = firstRollingDate && date>=firstRollingDate && rollingDistances.length===rollingRuns.length
       ? roundedMiles(rollingDistances.reduce((sum,meters)=>sum+meters,0)) : null;
-    const cycle = recoveryForDate(records, date, zone, now).selected;
+    const cycle = recoveryForDate(recoveryByDate.get(date) ?? [], date, zone, now).selected;
     return {
       date, miles: distances.length ? roundedMiles(distances.reduce((a,b) => a+b, 0)) : null,
       minutes: durations.length ? round(durations.reduce((a,b) => a+b, 0) / 60) : null,

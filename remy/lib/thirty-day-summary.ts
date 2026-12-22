@@ -2,7 +2,7 @@ import { addDays, dayBounds, localDate, ofKind, profileOf, type Entry, type Nutr
 import { NUTRITION_KEYS, nutritionHistory, type NutritionHistoryDay } from './nutrition-history';
 import { weightHistory } from './weight-history';
 
-export type SummaryRange = 7 | 14 | 30 | 'all';
+export type SummaryRange = 7 | 14 | 30 | 'ytd' | 'all';
 type NutrientAverage = {
   average: number | null; total: number | null; knownDays: number;
   partialDays: number; completeLogDays: number; historicalDays: number;
@@ -77,8 +77,9 @@ export function nutritionPeriodSummary(records: Entry[], selectedDate: string, r
   if (!validDate(selectedDate))
     throw new Error('Choose a valid summary date.');
   if (!Number.isFinite(Date.parse(now))) throw new Error('A valid current time is required.');
-  if (![7, 14, 30, 'all'].includes(range)) throw new Error('Choose a supported summary range.');
-  const timezone = profileOf(records).timezone, yesterday = addDays(localDate(now, timezone), -1);
+  if (![7, 14, 30, 'ytd', 'all'].includes(range)) throw new Error('Choose a supported summary range.');
+  const timezone = profileOf(records).timezone, today = localDate(now, timezone), yesterday = addDays(today, -1);
+  const anchor = selectedDate < today ? selectedDate : today;
   const through = selectedDate < yesterday ? selectedDate : yesterday;
   const saved = nutritionHistory(records, through, 'all');
   const firstFood = saved.find(day => day.source !== 'unknown')?.date;
@@ -93,9 +94,9 @@ export function nutritionPeriodSummary(records: Entry[], selectedDate: string, r
     && entry.localDate !== null && validDate(entry.localDate) && entry.localDate <= through);
   const runDates = savedRuns.map(entry => entry.localDate!);
   const firstRecorded = [...(firstFood ? [firstFood] : []), ...cycleDates, ...weightDates, ...runDates].sort()[0] ?? through;
-  const from = range === 'all' ? firstRecorded : addDays(through, 1 - range);
+  const from = range === 'all' ? firstRecorded : range === 'ytd' ? `${anchor.slice(0, 4)}-01-01` : addDays(through, 1 - range);
   const nutritionByDate = new Map(saved.map(day => [day.date, day]));
-  const cycles = completedCycles(records, from, through, now, timezone);
+  const cycles = from <= through ? completedCycles(records, from, through, now, timezone) : [];
   const days: PeriodSummaryDay[] = [];
   for (let date = from; date <= through; date = addDays(date, 1)) {
     const bounds = dayBounds(date, timezone);

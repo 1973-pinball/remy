@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { completedCycleHistory, exertionHistory } from '../lib/exertion-history';
+import { recoveryForDate } from '../lib/recovery-context';
 import {addDays,type Entry} from '../lib/domain';
 function run(id:string,date:string,distanceMeters:number|null,durationSec:number|null,sport='run'):Entry {
  return {id,kind:'workout',localDate:date,source:'strava',sourceId:id,revision:1,updatedAt:'2026-11-03T15:00:00Z',data:{sport,distanceMeters,durationSec}};
@@ -73,4 +74,48 @@ test('exertion history attributes recovery by sleep completion and withholds lat
  assert.equal(past.recovery,null);assert.equal(past.burn,null);assert.equal(past.strain,null);
  const matched=exertionHistory([cycle],'2026-11-03',1,'2026-11-04T15:00:00Z')[0];
  assert.equal(matched.recovery,64);assert.equal(matched.burn,2000);assert.equal(matched.recoveryDateBasis,'sleep-completion');
+});
+
+test('indexed history preserves daily recovery selection across sleep dates, cutoffs, and daylight saving',()=>{
+ const make=(id:string,start:string,end:string|null,sleepEnd:unknown,recovery:number|null):Entry=>({
+  id,kind:'recovery',localDate:start.slice(0,10),source:'whoop',sourceId:id,revision:1,updatedAt:'2026-11-03T15:00:00Z',
+  data:{start,end,sleepEnd,scoreState:'SCORED',kilojoules:8368,strain:12,recovery,sleepHours:7.5},
+ });
+ const records=[
+  make('dst','2026-11-01T04:36:00Z','2026-11-02T05:29:00Z','2026-11-01T12:55:00Z',37),
+  make('early','2026-11-02T05:29:00Z','2026-11-03T03:19:00Z','2026-11-02T12:17:00Z',21),
+  make('late','2026-11-02T05:29:00Z','2026-11-03T03:19:00Z','2026-11-02T14:00:00Z',55),
+  make('cross-date','2026-11-03T03:19:00Z',null,'2026-11-03T11:57:00Z',64),
+  make('provisional','2026-10-31T05:00:00Z','2026-11-01T05:00:00Z',undefined,70),
+  make('invalid-sleep','2026-11-02T05:00:00Z',null,'invalid',99),
+  {...make('deleted','2026-11-02T05:29:00Z','2026-11-03T03:19:00Z','2026-11-02T15:00:00Z',99),deleted:true},
+ ];
+ const before=structuredClone(records);
+ for(const now of ['2026-11-03T10:00:00Z','2026-11-03T15:00:00Z']){
+  for(const day of exertionHistory(records,'2026-11-03',5,now)){
+   const expected=recoveryForDate(records,day.date,'America/New_York',now).selected;
+   assert.deepEqual({recovery:day.recovery,strain:day.strain,burn:day.burn,period:day.period,basis:day.recoveryDateBasis,scope:day.cycleMetricsScope},{
+    recovery:expected?.recovery??null,strain:expected?.strain??null,burn:expected?.expenditureKcal??null,
+    period:expected?`${expected.localStart} → ${expected.localEnd??'ongoing'}`:null,basis:expected?.dateBasis??null,scope:expected?.cycleMetricsScope??null,
+   });
+  }
+ }
+ assert.deepEqual(records,before);
+});
+
+test('long history does not reproject every cycle for every chart date',()=>{
+ let startReads=0;
+ const records:Entry[]=Array.from({length:90},(_,index)=>{
+  const date=addDays('2026-08-06',index),id=`cycle-${index}`;
+  return {id,kind:'recovery',localDate:date,source:'whoop',sourceId:id,revision:1,updatedAt:'2026-11-04T15:00:00Z',data:{
+   get start(){startReads++;return `${date}T05:00:00Z`;},end:`${addDays(date,1)}T05:00:00Z`,sleepEnd:`${date}T12:00:00Z`,
+   scoreState:'SCORED',kilojoules:8368,strain:12,recovery:70,sleepHours:7.5,
+  }};
+ });
+ const days=exertionHistory(records,'2026-11-03',90,'2026-11-04T15:00:00Z');
+ assert.equal(days.length,90);
+ assert.ok(days.every(day=>day.recovery===70));
+ // Count expensive projection inputs, not elapsed time, so this regression
+ // remains deterministic on slow machines and under concurrent test runs.
+ assert.ok(startReads<=records.length*3,`Expected linear cycle projection work; read ${startReads} starts for ${records.length} cycles.`);
 });

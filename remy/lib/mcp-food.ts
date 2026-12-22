@@ -255,7 +255,7 @@ const etlProperties = Object.fromEntries(Object.entries({ rawVegetablesG: 10000,
   soyG: 10000, fruitServings: 100, starchCups: 100, nutsSeedsG: 2000, flaxG: 500, avocadoG: 3000,
   driedFruitG: 3000, flexCalories: 15000, runFuelCalories: 15000 }).map(([key, max]) => [key, numberOrNull(max)]));
 const toolMealSchema = obj({ title: { type: 'string', minLength: 1, maxLength: 300 },
-  mealType: { type: 'string', enum: ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Run fuel'] },
+  mealType: { type: 'string', enum: ['Food', 'Breakfast', 'Lunch', 'Dinner', 'Snack', 'Run fuel'] },
   mealTime: { ...stringOrNull, description: 'Only a user-provided eating timestamp with explicit offset; otherwise null. Do not substitute message time.' },
   notes: { type: 'string', maxLength: 2000 }, confidence: { type: 'string', enum: ['label', 'recipe', 'estimate', 'unknown'] },
   workoutId: { ...stringOrNull, description: 'Existing workout ID from context or null.' },

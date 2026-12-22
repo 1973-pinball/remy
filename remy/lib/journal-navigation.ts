@@ -1,4 +1,8 @@
 import { localDate } from './domain';
+/** Follow a new calendar day only when the journal was on the previous today. */
+export function journalDateAfterRollover(selectedDate: string, previousToday: string, today: string) {
+  return selectedDate === previousToday ? today : selectedDate;
+}
 export function boundedJournalDate(value: string | null | undefined, timezone = 'America/New_York', now = new Date()) {
   const today = localDate(now, timezone);
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return today;

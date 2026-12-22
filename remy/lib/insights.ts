@@ -39,7 +39,7 @@ export function insights(entries:Entry[],date:string,options:{now?:string}={}):I
  const actions:InsightItem[]=[];
  if(historical){actions.push(item('review-history','Review the historical source.','This daily estimate is stored separately from meals and does not establish a complete food day. Add individual meals only when you can account for them; doing so switches the entire date to totals from those meal entries. Never invent meals from the difference.',historicalEvidence));}
  else if(!summary.meals.length){actions.push(item('log-meal','Log or import a meal.','Start with a meal you remember, or review the selected REMY -- ETL conversation import. Keep uncertain portions and nutrients marked unknown.',profileEntries));}
- else if(!foodComplete||!summary.nutrientCoverage.calories.complete||!summary.nutrientCoverage.carbs.complete){actions.push(item('complete-picture','Finish the food record when you are ready.','Add unlogged meals and run fuel, and correct any known portions. Mark the day complete only when finished. Missing intake cannot establish that you ate too little.',[...meals,...dayEvidence]));}
+ else if(!summary.nutrientCoverage.calories.complete||!summary.nutrientCoverage.carbs.complete){actions.push(item('complete-picture','Add or correct food at any time.','You can keep adding food to this date or update a known portion. Unlogged food and missing nutrient values stay unknown.',[...meals,...dayEvidence]));}
  const next=summary.nextLong as Entry<Plan>|undefined;
  if(next){
   const grams=summary.carbs.range,logged=summary.totals.carbs;

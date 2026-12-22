@@ -9,3 +9,21 @@
 .retention img { width: 90px; height: 90px; border-radius: 8px; object-fit: cover; }
 .reply { white-space: pre-wrap; font-size: 14px; line-height: 1.65; }
 .savedPhoto img { display: block; max-width: 100%; max-height: 300px; margin-top: 10px; object-fit: contain; border-radius: 8px; }
+.dateRow { display: flex; align-items: center; gap: 18px; }
+.dateRow :global(.field) { margin: 0; }
+.dateRow p, .sharing { font-size: 12px; line-height: 1.6; color: #75667e; margin: 0; }
+.sharing a { text-decoration: underline; text-underline-offset: 3px; }
+.form > button { min-height: 44px; justify-content: center; }
+.estimateNotes { color: #75667e; font-size: 13px; }
+.estimateNotes summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 8px; }
+.estimateNotes summary::before { content: '+'; font-size: 18px; }
+.estimateNotes[open] summary::before { content: '−'; }
+.estimateNotes summary:focus-visible { outline: 2px solid #956baf; outline-offset: 3px; border-radius: 4px; }
+.preview img { min-width: 0; max-width: min(calc(100% - 56px), 420px); }
+.preview > button { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .dateRow { align-items: flex-end; gap: 12px; }
+  .dateRow p { max-width: 140px; }
+  .retention { align-items: flex-start; }
+  .retention img { width: 64px; height: 64px; flex-shrink: 0; }
+}

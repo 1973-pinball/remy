@@ -34,7 +34,7 @@ const shortDate = (date:string) => new Intl.DateTimeFormat("en-US",{month:"short
 const fullDate = (date:string) => new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"}).format(new Date(`${date}T12:00:00Z`));
 const value = (amount:number|null, unit:string) => amount == null ? "Unknown" : `${amount.toLocaleString("en-US",{maximumFractionDigits:1})}${unit === "%" ? "" : " "}${unit}`;
 const sourceLabel = (day:NutritionHistoryDay) => day.source === "historical-summary" ? "Historical estimate · day coverage unknown"
-  : day.source === "unknown" ? "No saved intake" : day.foodComplete ? "Saved meals · logging marked complete" : "Saved meals · day coverage incomplete";
+  : day.source === "unknown" ? "No saved intake" : day.foodComplete ? "Saved food" : "Saved food · coverage unknown";
 const shareSourceLabel=(day:NutritionHistoryDay)=>day.shareBasis==='daily-conversation-estimate'?'Reviewed daily estimate from REMY':day.shareBasis==='historical-conversation-estimate'?'Earlier REMY estimate · original flex convention':day.shareBasis==='meal-estimates'?'Classified meal estimates':'Classification unavailable';
 
 function AverageStat({label,amount,unit,coverage,tone,signed=false}:{label:string;amount:number|null;unit:string;coverage:string;tone?:"tan"|"purple";signed?:boolean}) {
@@ -118,10 +118,10 @@ export function NutritionTrends({records,selectedDate,onOpenDate}:{records:Entry
     <header className={styles.header}>
       <div><p className={styles.eyebrow}><Activity size={14}/> YOUR SAVED HISTORY</p><h2 id="nutrition-trends-heading">Your daily averages</h2>
         <p className={styles.subtitle}>Food, estimated burn, and your Eat to Live balance.</p></div>
-      <div className={styles.ranges} role="group" aria-label="Headline average lookback">{([7,14,30,"all"] as const).map(option=>
-        <button type="button" key={option} aria-pressed={range===option} onClick={()=>setRange(option)}>{option==="all"?"All history":`${option} days`}</button>)}</div>
+      <div className={styles.ranges} role="group" aria-label="Headline average lookback">{([7,14,30,"ytd","all"] as const).map(option=>
+        <button type="button" key={option} aria-pressed={range===option} onClick={()=>setRange(option)}>{option==="all"?"All history":option==="ytd"?"YTD":`${option} days`}</button>)}</div>
     </header>
-    <div className={styles.averageMeta}><span>{fullDate(averages.from)} – {fullDate(averages.through)}</span><span>{averages.dayCount} completed {averages.dayCount===1?'day':'days'} · selection changes averages only</span></div>
+    <div className={styles.averageMeta}><span>{averages.dayCount?`${fullDate(averages.from)} – ${fullDate(averages.through)}`:`${averages.from.slice(0,4)} · No completed days yet`}</span><span>{averages.dayCount} completed {averages.dayCount===1?'day':'days'} · selection changes averages only</span></div>
     <dl className={styles.averageGrid} aria-label="Energy, running and nutrient averages">
       <AverageStat label="Calories eaten" amount={averages.nutrients.calories.average} unit="kcal/day" coverage={`${averages.nutrients.calories.knownDays}/${averages.dayCount} days with logged calories`} tone="purple"/>
       <AverageStat label="Estimated calories burned" amount={averages.burn.average} unit="kcal/day" coverage={`${averages.burn.knownDays}/${averages.dayCount} days covered by WHOOP`} tone="tan"/>
@@ -159,7 +159,7 @@ export function NutritionTrends({records,selectedDate,onOpenDate}:{records:Entry
               </LineChart>
             </ResponsiveContainer>:<p className={styles.noSeries}>{energyVisible.length?'No known values for the selected series yet. Choose another series above to view available records.':'Choose a calorie or weight series above to show its history.'}</p>}
           </div>
-          <p className={styles.shareNote}>{energyVisible.includes('rollingNetKcal')?'7-day net total sums eaten − burned for each date and its previous six calendar days. A value requires known intake and full-day burn estimates on all seven days; gaps stay unknown. ':''}{energyVisible.includes('netKcal')?'Daily eaten − burned requires known intake and a full-day burn estimate. ':''}{energyVisible.some(key=>key==='netKcal'||key==='rollingNetKcal')?'The dashed line marks zero. ':''}{calorieSeriesVisible?'Burn is allocated from completed WHOOP cycles; workout calories are not added again. ':''}{weightVisible?(weightDays?`${weightDays} weight ${weightDays===1?'record':'records'} shown on recorded or observed dates.${weightDays>1?' The line connects observations; weights between them remain unknown.':''}`:'No dated weight readings yet. A current profile weight is not backfilled into earlier days.'):''}</p>
+          <p className={styles.shareNote}>{energyVisible.includes('rollingNetKcal')?'7-day net total sums eaten − burned for each date and its previous six calendar days. A value requires known intake and full-day burn estimates on all seven days; gaps stay unknown. ':''}{energyVisible.includes('netKcal')?'Daily eaten − burned requires known intake and a full-day burn estimate. ':''}{energyVisible.some(key=>key==='netKcal'||key==='rollingNetKcal')?'The dashed line marks zero. ':''}{calorieSeriesVisible?'Burn is allocated from completed WHOOP cycles; workout calories are not added again. ':''}{weightVisible?(weightDays?`${weightDays} weight ${weightDays===1?'point':'points'} · dated weigh-ins and first observations of changed WHOOP weights. Unchanged WHOOP syncs are omitted.${weightDays>1?' The line connects observations; weights between them remain unknown.':''}`:'No dated weight readings yet. A current profile weight is not backfilled into earlier days.'):''}</p>
         </div>
         <div className={styles.panel}>
           <div className={styles.panelHeader}><div><h3>Daily nutrients</h3><p>Grams · toggle a series below</p></div></div>

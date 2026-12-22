@@ -8,22 +8,23 @@ import styles from './journal-layout.module.css';
 const amount=(n:number|null|undefined,unit='')=>n==null?'—':`${n.toLocaleString('en-US',{maximumFractionDigits:1})}${unit}`;
 export function TodayOverview({records,date,onAdjust,onConnections}:{records:Entry[];date:string;onAdjust:()=>void;onConnections:()=>void}) {
  const summary=useMemo(()=>summarize(records,date),[records,date]);
- const recovery=recoveryForDate(records,date,summary.profile.timezone,summary.generatedAt).selected;
+ const recovery=useMemo(()=>recoveryForDate(records,date,summary.profile.timezone,summary.generatedAt).selected,[records,date,summary.profile.timezone,summary.generatedAt]);
  const runs=summary.workouts.filter(r=>/run|treadmill/i.test(r.data.sport));
  const knownDistance=runs.filter(r=>r.data.distanceMeters!=null),knownDuration=runs.filter(r=>r.data.durationSec!=null);
  const distance=knownDistance.length?milesFromMeters(knownDistance.reduce((n,r)=>n+r.data.distanceMeters!,0)):null;
  const minutes=knownDuration.length?knownDuration.reduce((n,r)=>n+r.data.durationSec!,0)/60:null;
- const cycles=summary.recovery.map(entry=>recoveryContext(entry,date,summary.profile.timezone,summary.generatedAt));
+ const cycles=useMemo(()=>summary.recovery.map(entry=>recoveryContext(entry,date,summary.profile.timezone,summary.generatedAt)),[summary,date]);
  const displayCycle=recovery??(cycles.length===1?cycles[0]:null);
  const burn=displayCycle?.expenditureKcal??null,scale=Math.max(summary.totals.calories??0,burn??0,1);
- const clock=(instant:string|null)=>instant?new Intl.DateTimeFormat('en-US',{timeZone:summary.profile.timezone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(instant)):'ongoing';
+ const clockFormatter=useMemo(()=>new Intl.DateTimeFormat('en-US',{timeZone:summary.profile.timezone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),[summary.profile.timezone]);
+ const clock=(instant:string|null)=>instant?clockFormatter.format(new Date(instant)):'ongoing';
  return <div className={styles.overview}>
   <section className={`card ${styles.energy}`}>
    <div className={styles.sectionHead}><h2>Food & energy</h2><button className="text-button" onClick={onAdjust}>Daily target</button></div>
    <div className={styles.energyPair}>
     <div><span><Utensils size={15}/>Food logged</span><strong>{amount(summary.totals.calories)}<small>kcal</small></strong>
      {summary.totals.calories!=null&&<div className={styles.energyTrack}><i style={{width:`${summary.totals.calories/scale*100}%`}}/></div>}
-     <p>{summary.nutritionSource==='historical-summary'?'Historical daily estimate':summary.meals.length?`${summary.meals.length} meals · ${summary.day.complete?'logging complete':'logged so far'}${summary.nutrientCoverage.calories.known<summary.meals.length?` · ${summary.nutrientCoverage.calories.known}/${summary.meals.length} calorie estimates known`:''}`:'No food logged yet'}</p>
+     <p>{summary.nutritionSource==='historical-summary'?'Historical daily estimate':summary.meals.length?`${summary.meals.length} food entries${summary.nutrientCoverage.calories.known<summary.meals.length?` · ${summary.nutrientCoverage.calories.known}/${summary.meals.length} calorie estimates known`:''}`:'No food logged yet'}</p>
     </div>
     <div><span><Flame size={15}/>Estimated burn</span><strong>{amount(burn)}<small>kcal</small></strong>
      {burn!==null&&<div className={`${styles.energyTrack} ${styles.burnTrack}`}><i style={{width:`${burn/scale*100}%`}}/></div>}

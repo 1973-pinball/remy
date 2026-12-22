@@ -37,12 +37,18 @@ export function mergeWhoopWeightSnapshots(previous: unknown, incoming: WhoopWeig
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Explicit dated weights outrank profile observations on the same date.
- * Undated profile.weightKg is deliberately never a historical measurement. */
+/** Repeated WHOOP polling is not evidence of another weigh-in: retain only the
+ * first observed profile value and subsequent changes, without altering the
+ * stored observations. Explicit dated weights remain separate measurements and
+ * outrank profile observations on the same date. Undated profile.weightKg is
+ * deliberately never a historical measurement. */
 export function weightHistory(records: Entry[]): WeightHistoryPoint[] {
   const points = new Map<string, WeightHistoryPoint>();
   const connection = records.find(entry => !entry.deleted && entry.kind === 'connection' && entry.id === 'connection:whoop');
+  let previousProfileWeight: number | null = null;
   for (const snapshot of mergeWhoopWeightSnapshots(connection?.data.weightSnapshots, null)) {
+    if (snapshot.weightKg === previousProfileWeight) continue;
+    previousProfileWeight = snapshot.weightKg;
     points.set(snapshot.date, {...snapshot, weightLb: snapshot.weightKg / 0.45359237, source: 'whoop', measurementDateKnown: false});
   }
   const days = ofKind<Day>(records, 'day').filter(entry => validDate(entry.localDate) && validWeight(entry.data.weightKg))

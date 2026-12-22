@@ -89,6 +89,41 @@ test('weight history prefers dated weigh-ins, ignores undated profile weight, an
  assert.equal(points[1].measurementDateKnown,true);assert.ok(Math.abs(points[1].weightLb-74/0.45359237)<0.000001);
 });
 
+test('weight history collapses unchanged WHOOP polling while preserving observed changes and raw snapshots',()=>{
+ const snapshot=(date:string,weightKg:number)=>weights.observeWhoopWeight({weight_kilogram:weightKg},`${date}T15:00:00Z`,'America/New_York')!;
+ const snapshots=[
+  snapshot('2026-11-07',75.1),snapshot('2026-11-02',75),snapshot('2026-11-01',75),
+  snapshot('2026-11-04',74.5),snapshot('2026-11-03',74.5),snapshot('2026-11-06',75),snapshot('2026-11-05',75),
+ ];
+ const records=[entry('connection:whoop','connection',{weightSnapshots:snapshots})],before=structuredClone(records);
+ const points=weights.weightHistory(records);
+ assert.deepEqual(points.map(point=>[point.date,point.weightKg]),[
+  ['2026-11-01',75],['2026-11-03',74.5],['2026-11-05',75],['2026-11-07',75.1],
+ ]);
+ for(const point of points){
+  const original=snapshots.find(snapshot=>snapshot.date===point.date)!;
+  assert.equal(point.observedAt,original.observedAt);assert.equal(point.sourceLabel,weights.WHOOP_WEIGHT_LABEL);
+  assert.equal(point.source,'whoop');assert.equal(point.measurementDateKnown,false);
+ }
+ assert.deepEqual(records,before);assert.equal(weights.mergeWhoopWeightSnapshots(snapshots,null).length,7);
+});
+
+test('equal dated manual and imported weigh-ins remain distinct from unchanged WHOOP observations',()=>{
+ const snapshots=['2026-11-01','2026-11-02','2026-11-03','2026-11-04','2026-11-05'].map(date=>
+  weights.observeWhoopWeight({weight_kilogram:75},`${date}T15:00:00Z`,'America/New_York')!);
+ const points=weights.weightHistory([
+  entry('connection:whoop','connection',{weightSnapshots:snapshots}),
+  entry('earlier','day',{weightKg:75,weightSource:'manual'},'2026-10-31'),
+  entry('manual','day',{weightKg:75,weightSource:'manual'},'2026-11-02'),
+  entry('hume','day',{weightKg:75,weightSource:'hume'},'2026-11-03'),
+  {...entry('remy','day',{weightKg:75},'2026-11-04'),source:'remy-etl'},
+ ]);
+ assert.deepEqual(points.map(point=>[point.date,point.source,point.measurementDateKnown]),[
+  ['2026-10-31','manual',true],['2026-11-01','whoop',false],['2026-11-02','manual',true],['2026-11-03','hume',true],['2026-11-04','remy-etl',true],
+ ]);
+ assert.ok(points.every(point=>point.weightKg===75));assert.ok(points.filter(point=>point.measurementDateKnown).every(point=>point.observedAt===null));
+});
+
 test('weight provenance survives day validation and is independent of the day’s food source',()=>{
  const humeDay={...entry('day:2026-08-17','day',daySchema.parse({...domain.emptyDay,weightKg:75.1,weightSource:'hume'}),'2026-08-17'),source:'remy-etl'};
  const manualDay={...entry('day:2026-08-18','day',daySchema.parse({...domain.emptyDay,weightKg:75,weightSource:'manual'}),'2026-08-18'),source:'remy-etl'};

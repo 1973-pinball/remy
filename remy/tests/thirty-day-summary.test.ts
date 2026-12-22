@@ -67,6 +67,39 @@ test('headline windows contain completed local dates, with 30 days by default an
   assert.equal(la.through, '2026-11-01');
 });
 
+test('YTD uses the full selected calendar year through its completed selected date, including leap day', () => {
+  const records = [food('previous-year', '2023-12-31', 9000), food('january', '2024-01-01', 1000),
+    food('leap-day', '2024-02-29', 2000), food('after-selection', '2024-03-01', 8000),
+    run('january-run', '2024-01-01', 60), run('previous-run', '2023-12-31', 100)];
+  const result = nutritionPeriodSummary(records, '2024-02-29', 'ytd', now);
+  assert.equal(result.from, '2024-01-01'); assert.equal(result.through, '2024-02-29'); assert.equal(result.dayCount, 60);
+  assert.equal(result.nutrients.calories.average, 1500); assert.equal(result.nutrients.calories.knownDays, 2);
+  close(result.training.milesPerWeek, 7);
+  const january = nutritionPeriodSummary(records, '2024-01-01', 'ytd', now);
+  assert.equal(january.dayCount, 1); assert.equal(january.nutrients.calories.average, 1000);
+});
+
+test('YTD caps current and future selections at local yesterday without counting today', () => {
+  const records = [food('yesterday', '2026-11-02', 2000), food('today', '2026-11-03', 9000)];
+  for (const selected of ['2026-11-03', '2099-01-01']) {
+    const result = nutritionPeriodSummary(records, selected, 'ytd', now);
+    assert.equal(result.from, '2026-01-01'); assert.equal(result.through, '2026-11-02'); assert.equal(result.dayCount, 306);
+    assert.equal(result.nutrients.calories.average, 2000);
+  }
+});
+
+test('YTD at local New Year has no completed days and never leaks prior-year food, runs or cycles', () => {
+  const records = [entry('profile', 'profile', {timezone: zone}), food('last-year', '2026-12-31', 2000),
+    food('today', '2027-01-01', 1000), run('last-year-run', '2026-12-31', 7),
+    cycle('new-year-cycle', '2026-12-31T17:00:00Z', '2027-01-01T17:00:00Z', 2400)];
+  const result = nutritionPeriodSummary(records, '2027-01-01', 'ytd', '2027-01-01T20:00:00Z');
+  assert.equal(result.from, '2027-01-01'); assert.equal(result.dayCount, 0);
+  assert.equal(result.nutrients.calories.average, null); assert.equal(result.training.milesPerWeek, null);
+  assert.equal(result.burn.cycleCount, 0); assert.equal(result.comparison.pairedDays, 0);
+  const beforeLocalMidnight = nutritionPeriodSummary(records, '2027-01-01', 'ytd', '2027-01-01T03:00:00Z');
+  assert.equal(beforeLocalMidnight.from, '2026-01-01'); assert.equal(beforeLocalMidnight.through, '2026-12-30');
+});
+
 test('averages use saved meal precedence, individual known nutrient coverage, and explicit zero values', () => {
   const records = [
     entry('old-summary', 'dailySummary', {calories: 9000, protein: 900}, '2026-10-31'),

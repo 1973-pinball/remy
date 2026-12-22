@@ -20,6 +20,7 @@ import { coachContextFingerprint, coachProgress } from "@/lib/coach-context";
 import { recoveryForDate } from "@/lib/recovery-context";
 import type { CoachMessage, CoachProposal } from "@/lib/coach-types";
 import { formInstant, localClock } from "@/lib/form-time";
+import { classifyLoggedFood, isDedicatedRunFuel } from "@/lib/food-logging";
 import { etlFields, Field } from "./forms";
 import styles from "./coach.module.css";
 
@@ -100,22 +101,22 @@ export function MealDraft({
   }));
   const [date, setDate] = useState(proposal.date);
   const [time, setTime] = useState(() => localClock(proposal.meal.mealTime, timezone));
-  const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState<ProposalDecision | null>(null);
   const [error, setError] = useState("");
   const lock = useRef(false);
   const finished = proposal.status !== "pending";
   async function decide(decision: ProposalDecision, event?: FormEvent) {
     event?.preventDefault();
-    if (lock.current || disabled || finished || (decision === "save" && !reviewed)) return;
+    if (lock.current || disabled || finished) return;
     lock.current = true;
     setBusy(decision);
     setError("");
     try {
-      await onDecision(entry, decision, date, decision === "save" ? {
+      await onDecision(entry, decision, date, decision === "save" ? classifyLoggedFood({
         ...meal,
+        mealType: proposal.action === "add" && meal.mealType !== "Run fuel" ? "Food" : meal.mealType,
         mealTime: formInstant(date, time, timezone, proposal.date, proposal.meal.mealTime),
-      } : undefined);
+      }) : undefined);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save this decision.");
     } finally {
@@ -182,34 +183,11 @@ export function MealDraft({
             </details>
           )}
           <fieldset disabled={!!busy || disabled} className="coach-draft-fields">
-            <div className="form-grid">
-              <Field label="Date">
-                <Input type="date" required value={date}
-                  onChange={(event) => { setDate(event.target.value); setReviewed(false); }} />
-              </Field>
-              <Field label="Meal">
-                <select className="coach-select" required value={meal.mealType}
-                  onChange={(event) => { setMeal({ ...meal, mealType: event.target.value }); setReviewed(false); }}>
-                  {["Breakfast", "Lunch", "Dinner", "Snack", "Run fuel"].map((choice) =>
-                    <option key={choice} value={choice}>{choice}</option>)}
-                </select>
-              </Field>
-              <Field label="Time eaten (optional)" hint={timezone}>
-                <Input type="time" value={time}
-                  onChange={(event) => { setTime(event.target.value); setReviewed(false); }} />
-              </Field>
-              <Field label="Nutrition source">
-                <select className="coach-select" value={meal.confidence}
-                  onChange={(event) => { setMeal({ ...meal, confidence: event.target.value as Meal["confidence"] }); setReviewed(false); }}>
-                  {["estimate", "label", "recipe", "unknown"].map((choice) =>
-                    <option key={choice} value={choice}>{choice}</option>)}
-                </select>
-              </Field>
-            </div>
             <Field label="Food and portions">
               <Input required maxLength={300} value={meal.title}
-                onChange={(event) => { setMeal({ ...meal, title: event.target.value }); setReviewed(false); }} />
+                onChange={(event) => { setMeal({ ...meal, title: event.target.value }); }} />
             </Field>
+            {isDedicatedRunFuel(meal.title) && <p className="microcopy">Recognized as running fuel. Its calories are included once in your food totals.</p>}
             <div className="form-grid nutrients">
               {nutrientFields.map(([key, label, unit]) => (
                 <Field key={key} label={`${label} (${unit})`}>
@@ -217,7 +195,6 @@ export function MealDraft({
                     placeholder="Unknown"
                     onChange={(event) => {
                       setMeal({ ...meal, [key]: numeric(event.target.value) });
-                      setReviewed(false);
                     }} />
                 </Field>
               ))}
@@ -242,20 +219,35 @@ export function MealDraft({
                       placeholder="Unknown"
                       onChange={(event) => {
                         setMeal({ ...meal, etl: { ...meal.etl, [key]: numeric(event.target.value) } });
-                        setReviewed(false);
                       }} />
                   </Field>
                 ))}
               </div>
             </details>
-            <Field label="Notes">
-              <Textarea maxLength={2000} value={meal.notes}
-                onChange={(event) => { setMeal({ ...meal, notes: event.target.value }); setReviewed(false); }} />
-            </Field>
-            <label className="check-row coach-review-check">
-              <input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} />
-              <span>I reviewed the portions, estimates and meal date.</span>
-            </label>
+            <details className="form-details">
+              <summary>Date & details · {date}</summary>
+              <div className="form-grid">
+                <Field label="Date">
+                  <Input type="date" required value={date}
+                    onChange={(event) => { setDate(event.target.value); }} />
+                </Field>
+                <Field label="Time eaten (optional)" hint={timezone}>
+                  <Input type="time" value={time}
+                    onChange={(event) => { setTime(event.target.value); }} />
+                </Field>
+                <Field label="Nutrition source">
+                  <select className="coach-select" value={meal.confidence}
+                    onChange={(event) => { setMeal({ ...meal, confidence: event.target.value as Meal["confidence"] }); }}>
+                    {["estimate", "label", "recipe", "unknown"].map((choice) =>
+                      <option key={choice} value={choice}>{choice}</option>)}
+                  </select>
+                </Field>
+              </div>
+              <Field label="Notes">
+                <Textarea maxLength={2000} value={meal.notes}
+                  onChange={(event) => { setMeal({ ...meal, notes: event.target.value }); }} />
+              </Field>
+            </details>
           </fieldset>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="form-actions">
@@ -264,9 +256,9 @@ export function MealDraft({
               {busy === "dismiss" && <LoaderCircle size={15} className="animate-spin" />} Dismiss
             </button>
             <button type="submit" className="primary-button"
-              disabled={!!busy || disabled || !reviewed || (!!original && original.revision !== proposal.targetRevision)}>
+              disabled={!!busy || disabled || (!!original && original.revision !== proposal.targetRevision)}>
               {busy === "save" ? <LoaderCircle size={15} className="animate-spin" /> : <Check size={15} />}
-              {proposal.action === "update" ? "Save correction" : "Save meal"}
+              {proposal.action === "update" ? "Save correction" : "Save food"}
             </button>
           </div>
         </form>
@@ -393,7 +385,6 @@ export function CoachView({
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
   const [text, setText] = useState("");
   const [style, setStyle] = useState<Style>(compact ? "short" : "medium");
-  const [consent, setConsent] = useState(false);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -485,7 +476,7 @@ export function CoachView({
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (requestLock.current || disabled || !consent || photoBusy || (!text.trim() && !photo)) return;
+    if (requestLock.current || disabled || photoBusy || (!text.trim() && !photo)) return;
     requestLock.current = true;
     setBusy(true);
     setError("");
@@ -674,16 +665,12 @@ export function CoachView({
               <button type="button" className="quiet-button" disabled={busy} onClick={clearPhoto} aria-label="Remove meal photo"><X size={16} /></button>
             </div>
           )}
-          <label className="check-row coach-consent">
-            <input type="checkbox" checked={consent} disabled={disabled || busy}
-              onChange={(event) => setConsent(event.target.checked)} />
-            <span>Share the journal, running and recovery context needed for this reply, plus any attached photo, with OpenAI. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></span>
-          </label>
+          <p className="microcopy coach-consent">By sending, you share the journal, running and recovery context needed for this reply, plus any attached photo, with OpenAI. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></p>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="coach-send-row">
             <span>Estimates are editable. Saved meals determine your totals.</span>
             <button className="primary-button" type="submit"
-              disabled={disabled || busy || photoBusy || !consent || (!text.trim() && !photo)}>
+              disabled={disabled || busy || photoBusy || (!text.trim() && !photo)}>
               {busy ? <LoaderCircle size={17} className="animate-spin" /> : <Send size={17} />}
               {busy ? "Thinking…" : error && pending.current ? "Retry" : "Ask Remy"}
             </button>
