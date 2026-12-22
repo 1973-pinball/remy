@@ -73,7 +73,7 @@ export function NutritionTrends({records,selectedDate,onOpenDate}:{records:Entry
   const [range,setRange]=useState<SummaryRange>(30);
   const [visible,setVisible]=useState<string[]>(nutrients.map(n=>n.key));
   const [shareVisible,setShareVisible]=useState<ShareSeriesKey[]>(shares.map(series=>series.key));
-  const [energyVisible,setEnergyVisible]=useState<EnergySeriesKey[]>(['rollingNetKcal','weightLb']);
+  const [energyVisible,setEnergyVisible]=useState<EnergySeriesKey[]>(['rollingNetKcal','netKcal','weightLb']);
   const through=useMemo(()=>records.filter(e=>!e.deleted&&["meal","dailySummary"].includes(e.kind)&&e.localDate)
     .reduce((last,e)=>e.localDate!>last?e.localDate!:last,"")||selectedDate,[records,selectedDate]);
   const days=useMemo(()=>nutritionHistory(records,through,"all"),[records,through]);
