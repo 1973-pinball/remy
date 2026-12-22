@@ -2,7 +2,8 @@
 import { useMemo } from 'react';
 import { Flame, Footprints, Moon, Utensils } from 'lucide-react';
 import { summarize, type Entry } from '@/lib/domain';
-import { recoveryContext, recoveryForDate } from '@/lib/recovery-context';
+import { recoveryForDate } from '@/lib/recovery-context';
+import { overviewEnergy } from '@/lib/overview-energy';
 import { milesFromMeters } from '@/lib/run-distance';
 import styles from './journal-layout.module.css';
 const amount=(n:number|null|undefined,unit='')=>n==null?'—':`${n.toLocaleString('en-US',{maximumFractionDigits:1})}${unit}`;
@@ -13,8 +14,7 @@ export function TodayOverview({records,date,onAdjust,onConnections}:{records:Ent
  const knownDistance=runs.filter(r=>r.data.distanceMeters!=null),knownDuration=runs.filter(r=>r.data.durationSec!=null);
  const distance=knownDistance.length?milesFromMeters(knownDistance.reduce((n,r)=>n+r.data.distanceMeters!,0)):null;
  const minutes=knownDuration.length?knownDuration.reduce((n,r)=>n+r.data.durationSec!,0)/60:null;
- const cycles=useMemo(()=>summary.recovery.map(entry=>recoveryContext(entry,date,summary.profile.timezone,summary.generatedAt)),[summary,date]);
- const displayCycle=recovery??(cycles.length===1?cycles[0]:null);
+ const {cycles,displayCycle}=useMemo(()=>overviewEnergy(records,summary.recovery,recovery?.id??null,date,summary.profile.timezone,summary.generatedAt),[records,summary,recovery?.id,date]);
  const burn=displayCycle?.expenditureKcal??null,scale=Math.max(summary.totals.calories??0,burn??0,1);
  const clockFormatter=useMemo(()=>new Intl.DateTimeFormat('en-US',{timeZone:summary.profile.timezone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),[summary.profile.timezone]);
  const clock=(instant:string|null)=>instant?clockFormatter.format(new Date(instant)):'ongoing';
@@ -28,12 +28,12 @@ export function TodayOverview({records,date,onAdjust,onConnections}:{records:Ent
     </div>
     <div><span><Flame size={15}/>Estimated burn</span><strong>{amount(burn)}<small>kcal</small></strong>
      {burn!==null&&<div className={`${styles.energyTrack} ${styles.burnTrack}`}><i style={{width:`${burn/scale*100}%`}}/></div>}
-     <p>{displayCycle?.cycleMetricsScope==='ongoing-cycle'?'WHOOP cycle · in progress':displayCycle?'WHOOP physiological cycle':cycles.length>1?'Multiple WHOOP periods; see below':'WHOOP estimate unavailable'}</p>
+     <p>{displayCycle?.cycleMetricsScope==='ongoing-cycle'?'WHOOP cycle · in progress':displayCycle?.cycleMetricsScope==='completed-cycle'?'WHOOP cycle · completed':displayCycle?'WHOOP physiological cycle':cycles.length>1?'Multiple WHOOP periods; see below':'WHOOP estimate unavailable'}</p>
     </div>
    </div>
    {displayCycle&&<p className={styles.period}>{clock(displayCycle.start)} → {clock(displayCycle.end)} · {summary.profile.timezone}</p>}
    <p className={styles.smallNote}>Food is a calendar-day log; WHOOP estimates cover the period shown. Workout calories are not added again. This is not an exact energy balance.</p>
-   {cycles.length>1&&<details className={styles.smallDetails}><summary>{cycles.length} WHOOP periods touch this date</summary><dl>{cycles.map(c=><div key={c.id} id={c.id}><dt>{clock(c.start)} → {clock(c.end)}{c.cycleMetricsScope==='after-selected-period'?' · ends after this date':c.cycleMetricsScope==='ongoing-cycle'?' · in progress':''}</dt><dd>{amount(c.expenditureKcal,' kcal')}</dd></div>)}</dl></details>}
+   {cycles.length>1&&<details className={styles.smallDetails}><summary>{cycles.length} WHOOP periods touch this date</summary><dl>{cycles.map(c=><div key={c.id} id={c.id}><dt>{clock(c.start)} → {clock(c.end)}{c.cycleMetricsScope==='after-selected-period'?' · not yet completed':c.cycleMetricsScope==='ongoing-cycle'?' · in progress':''}</dt><dd>{amount(c.expenditureKcal,' kcal')}</dd></div>)}</dl></details>}
    <div className={styles.macros}>{(['protein','carbs','fat','fiber'] as const).map(key=><div key={key}><span>{key==='carbs'?'Carbohydrate':key}</span><strong>{amount(summary.totals[key])}<small>g</small></strong><small>{summary.nutritionSource==='historical-summary'?'Source estimate':summary.nutrientCoverage[key].known<summary.meals.length?`${summary.nutrientCoverage[key].known}/${summary.meals.length} meals known`:'Recorded amount'}{key==='protein'?' · usual priority 120–135 g':''}</small></div>)}</div>
   </section>
   <section className={`card ${styles.movement}`}>
