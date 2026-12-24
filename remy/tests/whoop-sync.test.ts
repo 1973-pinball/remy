@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as domain from '../lib/domain';
+import * as scheduledSync from '../lib/scheduled-sync';
 import * as weightHistory from '../lib/weight-history';
 import type {Entry} from '../lib/domain';
 
@@ -20,7 +21,7 @@ const existing:Entry={id:'synthetic-cycle',kind:'recovery',localDate:'2026-07-21
 }};
 type Write={id?:string;expectedRevision?:number;guard?:unknown;kind:string;source?:string;sourceId?:string;localDate:string|null;data:Record<string,unknown>};
 function harness(payloads:Record<string,unknown[]>,entries:Entry[]=[existing]){
- const batch:Write[]=[],status:Write[]=[],requests:string[]=[];
+ const batch:Write[]=[],status:Write[]=[],requests:string[]=[],requestWindows:{start:string|null;end:string|null}[]=[];
  const guard={generation:1,provider:'whoop',version:2,disabled:false};
  const store={
   operationGuard:async()=>guard,listEntries:async()=>structuredClone(entries),
@@ -29,19 +30,19 @@ function harness(payloads:Record<string,unknown[]>,entries:Entry[]=[existing]){
   saveEntries:async(_owner:string,inputs:Write[])=>{batch.push(...structuredClone(inputs));},
   saveEntry:async(_owner:string,input:Write)=>{status.push(structuredClone(input));},
  };
- const modules:Record<string,unknown>={'server-only':{},'./store':store,'./domain':domain,'./imports':{},'./weight-history':weightHistory};
+ const modules:Record<string,unknown>={'server-only':{},'./store':store,'./domain':domain,'./imports':{},'./weight-history':weightHistory,'./scheduled-sync':scheduledSync};
  const module={exports:{}} as {exports:typeof import('../lib/connections')};
  const fetch=async(input:string)=>{
   const url=new URL(input);assert.equal(url.origin,'https://api.prod.whoop.com');
   const resource=url.pathname.replace('/developer/v2/','');requests.push(resource);
   assert.ok(resource in payloads,'Every mocked resource must be explicit');
-  assert.ok(url.searchParams.has('start'));assert.ok(url.searchParams.has('end'));
+  assert.ok(url.searchParams.has('start'));assert.ok(url.searchParams.has('end'));requestWindows.push({start:url.searchParams.get('start'),end:url.searchParams.get('end')});
   return Response.json({records:payloads[resource],next_token:null});
  };
  new Function('require','module','exports','fetch',code)((name:string)=>{
   assert.ok(name in modules,`Unexpected module ${name}`);return modules[name];
  },module,module.exports,fetch);
- return{...module.exports,batch,status,requests,guard};
+ return{...module.exports,batch,status,requests,requestWindows,guard};
 }
 
 test('WHOOP window omissions retain each existing snapshot while current cycle metrics refresh',async()=>{
@@ -88,4 +89,23 @@ test('WHOOP independently refreshes provided resources and preserves only omitte
  assert.equal(otherCycle.recovery,null);assert.equal(otherCycle.sleepHours,null);
  const otherSource=h.reconcileWhoopCycle({...existing,source:'manual'},cycle,undefined,undefined);
  assert.equal(otherSource.recovery,null);assert.equal(otherSource.sleepHours,null);
+});
+
+
+test('WHOOP recent sync uses the last complete watermark and preserves existing records',async()=>{
+ const watermark=new Date(Date.now()-3600_000).toISOString();
+ const connection:Entry={id:'connection:whoop',kind:'connection',localDate:null,source:'manual',sourceId:'whoop',updatedAt:watermark,revision:1,data:{lastCompleteWindowEnd:watermark,complete:false}};
+ const h=harness({cycle:[cycle],recovery:[],'activity/sleep':[]},[existing,connection]);
+ await h.syncSource('synthetic-owner','whoop',undefined,'recent');
+ assert.equal(h.requestWindows.length,3);
+ for(const range of h.requestWindows)assert.equal(range.start,new Date(Date.parse(watermark)-3*86_400_000).toISOString());
+ const status=h.status[0].data;
+ assert.equal(status.lastCompleteWindowEnd,h.requestWindows[0].end);
+ assert.equal(status.complete,true);
+ assert.match(String(status.coverageNote),/Recent window/);
+ assert.equal(h.batch[0].data.sleepHours,7);
+ const broken=harness({cycle:[cycle]},[existing,connection]);
+ await assert.rejects(broken.syncSource('synthetic-owner','whoop',undefined,'recent'));
+ assert.equal(broken.status[0].data.lastCompleteWindowEnd,watermark);
+ assert.equal(broken.status[0].data.complete,false);
 });

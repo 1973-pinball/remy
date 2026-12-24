@@ -3,7 +3,11 @@
   "framework": "nextjs",
   "buildCommand": "npm run build",
   "installCommand": "npm ci",
-  "crons": [
-    { "path": "/api/sync", "schedule": "0 12 * * *" }
-  ]
+  "schedules": {
+    "remy-hourly-sync": {
+      "path": "/api/sync",
+      "schedule": "0 * * * *",
+      "requestMethod": "GET"
+    }
+  }
 }
