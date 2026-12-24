@@ -50,7 +50,7 @@ export default function LoginForm({ errorCode, googleAvailability }: { errorCode
       {googleAvailability !== 'enabled' && <p role="status" style={{ fontSize: 13, color: '#64716a', lineHeight: 1.5, margin: '10px 0 0' }}>
         {googleAvailability === 'disabled' ? 'Google sign-in is waiting for provider setup. You can use an email link below.' : 'Google sign-in could not be checked. Reload this page to try again, or use an email link below.'}
       </p>}
-      <p style={{ fontSize: 13, color: '#64716a', lineHeight: 1.5, margin: '10px 0 0' }}>New Google accounts send the owner an access request with your name and email. Once approved, you can open your own private journal.</p>
+      <p style={{ fontSize: 13, color: '#64716a', lineHeight: 1.5, margin: '10px 0 0' }}>New Google accounts send the owner an access request with your name and email. Submitting an access request does not grant access. Once approved, you can open your own private journal.</p>
     </div>
     <p style={{ fontSize: 13, color: '#718075', margin: 0 }}>Or sign in by email</p>
     {sent ? <div role="status" style={{ lineHeight: 1.7 }}><strong>Check your inbox.</strong><p>If this is the journal owner’s email, a sign-in link is on its way. Open the newest link in the same browser and on the same device you used here. If your email opens another browser, copy the link into this one.</p><button className="text-button" onClick={() => setSent(false)}>Use another email</button></div> : <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
