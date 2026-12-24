@@ -33,7 +33,7 @@
 .smallDetails dl { margin: 8px 0; }
 .smallDetails dl>div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid #f0ede8; }
 .smallDetails dd { white-space: nowrap; }
-.macros { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; border-top: 1px solid #ede8e2; margin-top: 16px; padding-top: 15px; }
+.macros { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 10px; border-top: 1px solid #ede8e2; margin-top: 16px; padding-top: 15px; }
 .macros>div>span { color: #7f7088; text-transform: capitalize; font-size: 10px; }
 .macros strong { display: block; font-size: 23px; font-weight: 550; margin: 4px 0; }
 .macros strong small { font-size: 11px; margin-left: 3px; color: #7f7089; font-weight: 400; }
@@ -47,7 +47,7 @@
 .runList strong,.runList span { display: block; font-size: 12px; }
 .runList strong { font-weight: 500; color: #584465; }
 .runList span { font-size: 10px; color: #867491; margin-top: 3px; }
-.recoveryPair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 17px; }
+.recoveryPair { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-top: 17px; }
 .recoveryPair span { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #7e6d88; }
 .recoveryPair strong { display: block; font-size: 23px; font-weight: 550; margin-top: 5px; }
 .nextRun { border-top: 1px solid #ede8e2; margin-top: 14px; padding-top: 12px; }
@@ -97,4 +97,5 @@
   .utilityDialog { max-height: calc(100dvh - 24px); }
 }
 @media(max-width:1000px) { .overview { grid-template-columns: 1fr; } }
-@media(max-width:600px) { .nextMeal { align-items: flex-start; flex-direction: column; gap: 12px; padding: 20px; } .overview .energy,.overview .movement { padding: 17px; } .energyPair { gap: 15px; } .macros { grid-template-columns: repeat(2,1fr); row-gap: 13px; } .disclosure { padding: 17px; } }
+@media(max-width:600px) { .nextMeal { align-items: flex-start; flex-direction: column; gap: 12px; padding: 20px; } .overview .energy,.overview .movement { padding: 17px; } .energyPair { gap: 15px; } .macros { grid-template-columns: repeat(3,minmax(0,1fr)); row-gap: 13px; } .disclosure { padding: 17px; } }
+

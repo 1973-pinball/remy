@@ -39,7 +39,7 @@ export function exertionHistory(records: Entry[], through: string, range: number
       minutes: durations.length ? round(durations.reduce((a,b) => a+b, 0) / 60) : null,
       runCount: today.length, distanceKnown: distances.length, durationKnown: durations.length,
       rollingMiles7Day, rollingRunCount: rollingRuns.length, rollingDistanceKnown: rollingDistances.length,
-      recovery: cycle?.recovery ?? null, strain: cycle?.strain ?? null, burn: cycle?.expenditureKcal ?? null,
+      recovery: cycle?.recovery ?? null, sleepHours: cycle?.sleepHours ?? null, strain: cycle?.strain ?? null, burn: cycle?.expenditureKcal ?? null,
       period: cycle ? `${cycle.localStart} → ${cycle.localEnd ?? 'ongoing'}` : null,
       recoveryDateBasis: cycle?.dateBasis ?? null, cycleMetricsScope: cycle?.cycleMetricsScope ?? null,
     };
@@ -55,3 +55,4 @@ export function completedCycleHistory(records: Entry[], through: string, range: 
   })).filter(cycle => cycle.cycleMetricsScope === 'completed-cycle' && cycle.end !== null && Date.parse(cycle.end) > start)
     .sort((a,b) => b.end!.localeCompare(a.end!) || a.id.localeCompare(b.id));
 }
+

@@ -1,0 +1,153 @@
+"use client";
+
+import { useMemo, useState } from 'react';
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, ScatterChart, Scatter } from 'recharts';
+import { addDays, localDate, profileOf, type Entry } from '@/lib/domain';
+import { exertionHistory } from '@/lib/exertion-history';
+import { rollingHistory, calendarDays, regressionObservations, fitEnergyRegression, type HistoryRange, type Observation } from '@/lib/history-analytics';
+import type { NutritionHistoryDay } from '@/lib/nutrition-history';
+import type { WeightHistoryPoint } from '@/lib/weight-history';
+import type { EnergyPoint } from '@/lib/energy-chart-window';
+import styles from './nutrition-trends.module.css';
+
+const format=(date:string)=>new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(date+'T12:00:00Z'));
+const number=(n:number|null,digits=2)=>n===null?'—':n.toLocaleString('en-US',{maximumFractionDigits:digits});
+type Series={key:string;label:string;color:string;observations:Observation[];sum?:boolean;onlyObserved?:boolean};
+type PlotRow={date:string;[key:string]:string|number|null};
+const colors=['#735191','#af8540','#527fa5','#a16e91'];
+
+function MetricChart({title,unit,series,dates,window,raw,domain,zero=false}:{title:string;unit:string;series:Series[];dates:string[];window:number;raw:boolean;domain?:[number,number];zero?:boolean}) {
+ const [hidden,setHidden]=useState<string[]>([]);
+ const rows=useMemo(()=>{
+  const plot:PlotRow[]=dates.map(date=>({date}));
+  for(const s of series){
+   const index=new Map(s.observations.map(o=>[o.date,o.value]));
+   const rolling=rollingHistory(s.observations,dates,window,s.sum);
+   rolling.forEach((o,i)=>{
+    const actual=index.get(o.date)??null;
+    plot[i][s.key]=s.onlyObserved&&actual===null?null:o.value;
+    plot[i][s.key+'Count']=o.count;
+    plot[i][s.key+'Raw']=actual;
+   });
+  }
+  return plot;
+ },[series,dates,window]);
+ const active=series.filter(s=>!hidden.includes(s.key));
+ const hasData=rows.some(row=>active.some(s=>row[s.key]!==null||(raw&&row[s.key+'Raw']!==null)));
+ const showLegend=series.length>1;
+ return <section className={styles.panel}>
+  <div className={styles.panelHeader}><div><h3>{title}</h3><p>{unit} · {window===1?'Daily':`${window}-day ${series.some(s=>s.sum)?'total':'average'}`}</p></div></div>
+  {showLegend&&<div className={styles.legend} role="group" aria-label={`Visible ${title} series`}>{series.map(s=><button type="button" key={s.key} aria-pressed={!hidden.includes(s.key)} onClick={()=>setHidden(old=>old.includes(s.key)?old.filter(k=>k!==s.key):[...old,s.key])}><i style={{background:s.color}}/>{s.label}</button>)}</div>}
+  <div className={styles.chart} aria-label={`${title} history chart`}>
+   {hasData?<ResponsiveContainer width="100%" height="100%" initialDimension={{width:320,height:220}}>
+    <LineChart data={rows} accessibilityLayer margin={{top:12,right:12,left:0,bottom:4}}>
+     <CartesianGrid vertical={false} stroke="#e8e1eb" strokeDasharray="3 4"/>
+     <XAxis dataKey="date" tickFormatter={format} tick={{fill:'#776b7d',fontSize:11}} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
+     <YAxis width={49} domain={domain??(zero||series.some(s=>s.onlyObserved)?['auto','auto']:[0,'auto'])} tick={{fill:'#776b7d',fontSize:11}} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>number(Number(n),1)}/>
+     {zero&&<ReferenceLine y={0} stroke="#9b88a6" strokeDasharray="4 4"/>}
+     <Tooltip filterNull={false} content={({active:show,payload})=>{
+      const row=payload?.[0]?.payload as PlotRow|undefined;
+      return show&&row?<div className={styles.tooltip}><strong>{format(String(row.date))}, {String(row.date).slice(0,4)}</strong><dl>{active.map(s=><div key={s.key}><dt><i style={{background:s.color}}/>{s.label}</dt><dd>{number(row[s.key] as number|null,1)} {unit}<small>{row[s.key+'Count']}/{window} {s.onlyObserved?'dated readings':'dates'}{raw&&window>1?` · daily ${number(row[s.key+'Raw'] as number|null,1)}`:''}</small></dd></div>)}</dl></div>:null;
+     }}/>
+     {active.map(s=><Line key={s.key} dataKey={s.key} name={s.label} stroke={s.color} strokeWidth={2.5} dot={s.onlyObserved?{r:3}:rows.length<40?{r:2}:false} activeDot={{r:5}} connectNulls={!!s.onlyObserved} isAnimationActive={false}/>)}
+     {raw&&window>1&&active.map(s=><Line key={s.key+'Raw'} dataKey={s.key+'Raw'} name={s.label+' daily'} stroke="none" dot={{r:2,fill:s.color,fillOpacity:.35,stroke:'none'}} activeDot={{r:3}} connectNulls={false} isAnimationActive={false}/>)}
+    </LineChart>
+   </ResponsiveContainer>:<p className={styles.noSeries}>No known values for this selection.</p>}
+  </div>
+ </section>;
+}
+function WindowInput({label,value,setValue,min=1}:{label:string;value:number;setValue:(value:number)=>void;min?:number}) {
+ const [draft,setDraft]=useState(String(value));
+ return <label className={styles.windowInput}>{label}<input type="number" min={min} max={90} step={1} value={draft} onChange={e=>{
+  const next=e.target.value;setDraft(next);const n=Number(next);if(next&&Number.isInteger(n)&&n>=min&&n<=90)setValue(n);
+ }} onBlur={()=>setDraft(String(value))}/><span>days</span></label>;
+}
+function RegressionPanel({days,weights,from,through}:{days:Parameters<typeof regressionObservations>[0];weights:WeightHistoryPoint[];from:string;through:string}) {
+ const [window,setWindow]=useState(7),[includeUnverified,setIncludeUnverified]=useState(false);
+ const sample=useMemo(()=>regressionObservations(days,weights,from,through,window,includeUnverified),[days,weights,from,through,window,includeUnverified]);
+ const fit=useMemo(()=>fitEnergyRegression(sample.points),[sample]);
+ const fitted=fit&&sample.points.length?[
+  {x:Math.min(...sample.points.map(p=>p.x)),y:0},
+  {x:Math.max(...sample.points.map(p=>p.x)),y:0},
+ ].map(p=>({...p,y:fit.intercept+fit.slope*p.x})): [];
+ return <section className={`${styles.panel} ${styles.regressionPanel}`} aria-labelledby="energy-regression-title">
+  <div className={styles.panelHeader}><div><h3 id="energy-regression-title">Energy balance vs. weight change</h3><p>Descriptive regression of saved weight change on logged energy balance</p></div></div>
+  <div className={styles.historyControls}><WindowInput label="Regression window" min={3} value={window} setValue={setWindow}/><label className={styles.historyCheck}><input type="checkbox" checked={includeUnverified} onChange={e=>setIncludeUnverified(e.target.checked)}/>Include unverified food-log coverage</label></div>
+  <div className={styles.regressionStats}>
+   {([{label:'Correlation',value:fit?.r??null},{label:'R²',value:fit?.rSquared??null},{label:'Beta',value:fit?.slope??null},{label:'Intercept',value:fit?.intercept??null}] as const).map(s=><div key={s.label}><span>{s.label}</span><strong>{number(s.value,3)}</strong></div>)}
+   <div><span>Observations</span><strong>{sample.points.length}/{sample.blocks}</strong></div>
+  </div>
+  {sample.points.length>0?<div className={styles.regressionChart} aria-label="Scatter plot of energy balance versus change in weight">
+   <ResponsiveContainer width="100%" height="100%" initialDimension={{width:330,height:270}}>
+    <ScatterChart margin={{left:0,right:18,top:16,bottom:32}}>
+     <CartesianGrid stroke="#e8e1eb" strokeDasharray="3 4"/>
+     <XAxis type="number" dataKey="x" name="Net logged energy" unit="" tickCount={5} tick={{fontSize:11}} domain={['auto','auto']} label={{value:'Net energy (thousand kcal/day)',position:'bottom',offset:12,fontSize:11}}/>
+     <YAxis type="number" dataKey="y" name="Weight change" width={44} tickCount={5} tick={{fontSize:11}} domain={['auto','auto']} label={{value:'lb/week',angle:-90,position:'insideLeft',fontSize:10}}/>
+     <ReferenceLine x={0} stroke="#957f9f" strokeDasharray="4 3"/>
+     <ReferenceLine y={0} stroke="#957f9f" strokeDasharray="4 3"/>
+     <Tooltip content={({active,payload})=>{const p=payload?.[0]?.payload;return active&&p?<div className={styles.tooltip}><strong>{p.from?`${format(p.from)} – ${format(p.through)}`:'Fitted value'}</strong><p>{number(p.x*1000,0)} kcal/day · {number(p.y)} lb/week{p.days?` · ${p.days} measured days`:''}</p></div>:null;}}/>
+     <Scatter name="Observed windows" data={sample.points} fill={colors[0]} isAnimationActive={false}/>
+     {fitted.length>0&&<Scatter name="OLS fit" data={fitted} line={{stroke:colors[0],strokeWidth:2}} shape={()=> <g/>} isAnimationActive={false}/>}
+    </ScatterChart>
+   </ResponsiveContainer>
+  </div>:<p className={styles.classificationEmpty}>No eligible windows yet. Regression needs dated weigh-ins and matched daily food and burn estimates.</p>}
+  <p className={styles.shareNote}>{fit?`Beta: lb/week per 1,000 kcal/day; intercept: lb/week at zero logged net energy. Approximate 95% slope interval: ${number(fit.slopeInterval[0],3)} to ${number(fit.slopeInterval[1],3)} (ordinary OLS assumptions; uncertainty may be understated). `:'At least three eligible observations with different net energy values are required to fit a line. '}{sample.missingWeight} windows lacked sufficiently spaced dated weigh-ins; {sample.missingEnergy} lacked eligible daily energy coverage.</p>
+  <details className={styles.values}><summary>Method and coverage</summary><p className={styles.shareNote}>Non-overlapping calendar blocks, independent of graph smoothing. Within each block, the first and last dated weigh-ins must span at least half the window. Compare only the intervening dates with known calories and complete calendar-day WHOOP burn; normalize observed changes to lb/week and logged energy to thousand kcal/day. Profile weight observations without a measurement date are excluded. By default food logs must be marked complete; the optional exploratory mode includes unverified logs with all saved calorie estimates, not known partial sums. Neither the regression nor correlation establishes causation, measurement accuracy, or dietary needs.</p></details>
+ </section>;
+}
+export function HistoryCharts({records,selectedDate,nutrition,energy,weights}:{records:Entry[];selectedDate:string;nutrition:NutritionHistoryDay[];energy:EnergyPoint[];weights:WeightHistoryPoint[]}) {
+ const [range,setRange]=useState<HistoryRange>(180),[window,setWindow]=useState(7),[raw,setRaw]=useState(false);
+ const yesterday=addDays(localDate(new Date(),profileOf(records).timezone),-1),through=selectedDate<yesterday?selectedDate:yesterday;
+ const firstRecord=records.filter(e=>!e.deleted&&e.localDate&&['meal','dailySummary','day','workout','recovery'].includes(e.kind)&&e.localDate<=through).map(e=>e.localDate!).sort()[0];
+ const from=range==='all'?[firstRecord,energy[0]?.date,weights[0]?.date].filter((d):d is string=>!!d&&d<=through).sort()[0]??through:addDays(through,1-range);
+ const dates=useMemo(()=>Array.from({length:Math.max(0,calendarDays(from,through))},(_,i)=>addDays(from,i)),[from,through]);
+ const training=useMemo(()=>exertionHistory(records,through,calendarDays(addDays(from,1-window),through)),[records,from,through,window]);
+ const firstRun=records.filter(e=>!e.deleted&&e.kind==='workout'&&e.localDate&&/run|treadmill/i.test(String(e.data.sport))).map(e=>e.localDate!).sort()[0];
+ const series=useMemo(()=>{
+  const make=(key:string,label:string,color:string,observations:Observation[],extras:Partial<Series>={}):Series=>({key,label,color,observations,...extras});
+  const e=(key:'calories'|'burnKcal'|'netKcal',label:string,color:string)=>make(key,label,color,energy.map(d=>({date:d.date,value:d[key]})));
+  const n=(key:'protein'|'carbs'|'fat'|'fiber',label:string,color:string)=>make(key,label,color,nutrition.map(d=>({date:d.date,value:d[key]})));
+  const share=(key:'etlPercent'|'flexPercent'|'runFuelPercent',label:string,color:string)=>make(key,label,color,nutrition.map(d=>({date:d.date,value:d[key],weight:d.calories??0})));
+  return {
+   energy:[e('calories','Logged food',colors[0]),e('burnKcal','Estimated burn',colors[1])],
+   net:[e('netKcal','Logged − burned',colors[0])],
+   weight:[make('weight','Weight',colors[2],weights.map(w=>({date:w.date,value:w.weightLb})),{onlyObserved:true})],
+   nutrients:[n('protein','Protein',colors[0]),n('carbs','Carbs',colors[1]),n('fat','Fat',colors[3]),n('fiber','Fiber',colors[2])],
+   shares:[share('etlPercent','ETL',colors[0]),share('flexPercent','Flex',colors[1]),share('runFuelPercent','Running fuel',colors[2])],
+   running:[make('miles','Saved distance',colors[0],training.map(d=>({date:d.date,value:d.runCount===0&&firstRun&&d.date>=firstRun?0:d.distanceKnown===d.runCount?d.miles:null})),{sum:true})],
+   duration:[make('minutes','Saved duration',colors[1],training.map(d=>({date:d.date,value:d.runCount===0&&firstRun&&d.date>=firstRun?0:d.durationKnown===d.runCount?d.minutes:null})),{sum:true})],
+   recovery:[make('recovery','Recovery',colors[2],training.map(d=>({date:d.date,value:d.recovery})))],
+   strain:[make('strain','Strain',colors[3],training.map(d=>({date:d.date,value:d.strain})))],
+   sleep:[make('sleep','Sleep',colors[0],training.map(d=>({date:d.date,value:d.sleepHours})))],
+  };
+ },[energy,nutrition,weights,training,firstRun]);
+ const regressionDays=useMemo(()=>{
+  const intake=new Map(nutrition.map(d=>[d.date,d]));
+  return energy.map(d=>{
+   const food=intake.get(d.date);
+   const coverage=food?.coverage.calories;
+   return {date:d.date,netKcal:coverage&&coverage.total>0&&coverage.known===coverage.total?d.netKcal:null,complete:!!food?.foodComplete};
+  });
+ },[energy,nutrition]);
+ return <>
+  <div className={styles.chartHeading}><div><h3>History trends</h3><p>Through {format(through)}, {through.slice(0,4)} · completed local dates</p></div></div>
+  <div className={styles.historyControls}>
+   <div className={styles.ranges} role="group" aria-label="History charts lookback">{([30,90,180,365,'all'] as const).map(option=><button type="button" key={option} aria-pressed={range===option} onClick={()=>setRange(option)}>{option==='all'?'All':option===365?'1Y':`${option}D`}</button>)}</div>
+   <WindowInput label="Rolling window" value={window} setValue={setWindow}/><label className={styles.historyCheck}><input type="checkbox" checked={raw} onChange={e=>setRaw(e.target.checked)}/>Show daily points</label>
+  </div>
+  <p className={styles.shareNote}>Each rolling average uses known values within the selected calendar window, with coverage in the tooltip. ETL shares are calorie-weighted. Running totals require a full window of saved-run coverage; missing syncs can understate them. Weight is plotted only on observed dates, not filled forward. Estimates are not measured daily energy balance.</p>
+  <div className={styles.analyticsGrid}>
+   <MetricChart title="Food & estimated burn" unit="kcal/day" series={series.energy} dates={dates} window={window} raw={raw}/>
+   <MetricChart title="Logged energy balance" unit="kcal/day" series={series.net} dates={dates} window={window} raw={raw} zero/>
+   <MetricChart title="Weight" unit="lb" series={series.weight} dates={dates} window={window} raw={raw}/>
+   <MetricChart title="Nutrients" unit="g/day" series={series.nutrients} dates={dates} window={window} raw={raw}/>
+   <MetricChart title="Eat to Live balance" unit="%" series={series.shares} dates={dates} window={window} raw={raw} domain={[0,100]}/>
+   <MetricChart title="Running distance" unit="mi" series={series.running} dates={dates} window={window} raw={raw}/>
+   <MetricChart title="Running duration" unit="min" series={series.duration} dates={dates} window={window} raw={raw}/>
+   <MetricChart title="WHOOP recovery" unit="%" series={series.recovery} dates={dates} window={window} raw={raw} domain={[0,100]}/>
+   <MetricChart title="WHOOP sleep" unit="h" series={series.sleep} dates={dates} window={window} raw={raw}/>
+   <MetricChart title="WHOOP strain" unit="score" series={series.strain} dates={dates} window={window} raw={raw} domain={[0,21]}/>
+  </div>
+  <RegressionPanel days={regressionDays} weights={weights} from={from} through={through}/>
+ </>;
+}

@@ -5,12 +5,14 @@ import { summarize, type Entry } from '@/lib/domain';
 import { recoveryForDate } from '@/lib/recovery-context';
 import { overviewEnergy } from '@/lib/overview-energy';
 import { calendarDayEnergy } from '@/lib/calendar-energy';
+import { nutritionHistory } from '@/lib/nutrition-history';
 import { milesFromMeters } from '@/lib/run-distance';
 import styles from './journal-layout.module.css';
 const amount=(n:number|null|undefined,unit='')=>n==null?'—':`${n.toLocaleString('en-US',{maximumFractionDigits:1})}${unit}`;
 export function TodayOverview({records,date,onAdjust,onConnections}:{records:Entry[];date:string;onAdjust:()=>void;onConnections:()=>void}) {
  const summary=useMemo(()=>summarize(records,date),[records,date]);
  const recovery=useMemo(()=>recoveryForDate(records,date,summary.profile.timezone,summary.generatedAt).selected,[records,date,summary.profile.timezone,summary.generatedAt]);
+ const nutrition=useMemo(()=>nutritionHistory(records,date,1)[0],[records,date]);
  const runs=summary.workouts.filter(r=>/run|treadmill/i.test(r.data.sport));
  const knownDistance=runs.filter(r=>r.data.distanceMeters!=null),knownDuration=runs.filter(r=>r.data.durationSec!=null);
  const distance=knownDistance.length?milesFromMeters(knownDistance.reduce((n,r)=>n+r.data.distanceMeters!,0)):null;
@@ -36,16 +38,17 @@ export function TodayOverview({records,date,onAdjust,onConnections}:{records:Ent
    {daily.asOf&&<p className={styles.period}>{clock(daily.periodStart)} → {clock(daily.asOf)} · {summary.profile.timezone}</p>}
    <p className={styles.smallNote}>Food and burn use the same local calendar date. WHOOP cycle energy is allocated by elapsed time, so burn is approximate. Today's estimate stops at the last recorded reading. Workout calories are not added again. <button className="text-button" onClick={onConnections}>Sync WHOOP</button></p>
    {cycles.length>0&&<details className={styles.smallDetails}><summary>Source WHOOP cycle details ({cycles.length})</summary><dl>{cycles.map(c=><div key={c.id} id={c.id}><dt>{clock(c.start)} → {clock(c.end)}{c.cycleMetricsScope==='after-selected-period'?' · not yet completed':c.cycleMetricsScope==='ongoing-cycle'?' · in progress':''}</dt><dd>{amount(c.expenditureKcal,' kcal')}</dd></div>)}</dl></details>}
-   <div className={styles.macros}>{(['protein','carbs','fat','fiber'] as const).map(key=><div key={key}><span>{key==='carbs'?'Carbohydrate':key}</span><strong>{amount(summary.totals[key])}<small>g</small></strong><small>{summary.nutritionSource==='historical-summary'?'Source estimate':summary.nutrientCoverage[key].known<summary.meals.length?`${summary.nutrientCoverage[key].known}/${summary.meals.length} meals known`:'Recorded amount'}{key==='protein'?' · usual priority 120–135 g':''}</small></div>)}</div>
+   <div className={styles.macros}>{(['protein','carbs','fat','fiber'] as const).map(key=><div key={key}><span>{key==='carbs'?'Carbohydrate':key}</span><strong>{amount(summary.totals[key])}<small>g</small></strong><small>{summary.nutritionSource==='historical-summary'?'Source estimate':summary.nutrientCoverage[key].known<summary.meals.length?`${summary.nutrientCoverage[key].known}/${summary.meals.length} meals known`:'Recorded amount'}{key==='protein'?' · usual priority 120–135 g':''}</small></div>)}<div><span>ETL</span><strong>{amount(nutrition.etlPercent)}{nutrition.etlPercent!==null&&<small>%</small>}</strong><small>{nutrition.etlPercent===null?'Classification unavailable':nutrition.etlPercentRange?'Source range midpoint':'Classified intake'}</small></div></div>
   </section>
   <section className={`card ${styles.movement}`}>
    <div className={styles.sectionHead}><h2><Footprints size={18}/>Running & recovery</h2></div>
    <div className={styles.runHeadline}><strong>{amount(distance)}<small>mi</small></strong><span>{minutes==null?'No recorded run duration':`${amount(minutes)} minutes`}{runs.length>1?` · ${runs.length} runs`:''}</span></div>
    {runs.length>0&&(knownDistance.length<runs.length||knownDuration.length<runs.length)&&<p className={styles.smallNote}>Known distance for {knownDistance.length}/{runs.length} runs · duration for {knownDuration.length}/{runs.length}. Totals are partial.</p>}
    {runs.length?<div className={styles.runList}>{runs.map(run=><div id={run.id} key={run.id}><strong>{run.data.title}</strong><span>{run.source==='strava'?'Strava':'Recorded run'} · {amount(run.data.distanceMeters==null?null:milesFromMeters(run.data.distanceMeters),' mi')} · {amount(run.data.durationSec==null?null:run.data.durationSec/60,' min')}{run.data.avgHr!=null?` · ${amount(run.data.avgHr)} bpm`:''}</span></div>)}</div>:<p className={styles.smallNote}>No run is recorded for this date. <button className="text-button" onClick={onConnections}>Check connections</button></p>}
-   <div className={styles.recoveryPair}><div><span>WHOOP recovery</span><strong>{amount(recovery?.recovery,'%')}</strong></div><div><span><Moon size={12}/>Sleep</span><strong>{amount(recovery?.sleepHours,' h')}</strong></div></div>
-   {recovery&&<p className={styles.smallNote}>{recovery.dateBasis==='sleep-completion'?`Sleep ended ${recovery.sleepCompletedLocal}.`:'Sleep completion time is missing; this date is provisional.'}</p>}
+   <div className={styles.recoveryPair}><div><span>WHOOP recovery</span><strong>{amount(recovery?.recovery,'%')}</strong></div><div><span><Moon size={12}/>Sleep</span><strong>{amount(recovery?.sleepHours,' h')}</strong></div><div><span>WHOOP strain</span><strong>{amount(recovery?.strain)}</strong></div></div>
+   {recovery&&<p className={styles.smallNote}>{recovery.dateBasis==='sleep-completion'?`Sleep ended ${recovery.sleepCompletedLocal}.`:'Sleep completion time is missing; this date is provisional.'} Strain is a WHOOP cycle score (0–21), not a calendar-day total.</p>}
    {summary.plans[0]&&<div className={styles.nextRun}><small>UP NEXT · {summary.plans[0].localDate}</small><strong>{summary.plans[0].data.title}</strong><span>{amount(summary.plans[0].data.durationSec==null?null:summary.plans[0].data.durationSec/60,' min')} · {summary.plans[0].data.intensity||'Effort unspecified'}</span></div>}
   </section>
  </div>;
 }
+

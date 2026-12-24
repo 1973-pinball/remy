@@ -2,7 +2,7 @@ import { addDays, ofKind, type Entry, type HistoricalDailySummary, type Meal, ty
 import { coachProgress } from './coach-context';
 import { dailyClassification } from './daily-classification';
 
-export type NutritionRange = 7 | 14 | 28 | 'all';
+export type NutritionRange = 1 | 7 | 14 | 28 | 'all';
 export const NUTRITION_KEYS = ['calories', 'protein', 'carbs', 'fat', 'fiber'] as const;
 const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 export interface NutritionHistoryDay extends Nutrients {
@@ -81,3 +81,4 @@ export const shareExplanation: Record<NutritionHistoryDay['shareStatus'], string
   'zero-calories': 'An energy share cannot be calculated from zero recorded calories.',
   'stale-classification': 'Food records changed after the daily classification was reconciled; review the source estimate again.',
 };
+
