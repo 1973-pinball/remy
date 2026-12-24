@@ -21,6 +21,8 @@ before(async () => {
     create function auth.role() returns text language sql as 'select current_setting(''request.jwt.claim.role'',true)';
     grant usage on schema auth to anon,authenticated,service_role;`);
   await db.exec(readFileSync(new URL('../supabase/migrations/202610070002_access_requests.sql', import.meta.url), 'utf8'));
+  await db.exec(readFileSync(new URL('../supabase/migrations/202612230001_access_review.sql', import.meta.url), 'utf8'));
+  await db.query('insert into auth.users values($1,$2,now())', [owner.userId,owner.email]);
   for (let n = 1; n <= 30; n++) {
     await db.query('insert into auth.users values($1,$2,now())', [id(n), `person${n}@example.com`]);
     await db.query("insert into auth.identities values($1,'google')", [id(n)]);
@@ -53,6 +55,7 @@ function fixture(options: { configured?: boolean; result?: 'ok' | 'failure' | 'n
       calls.rpcs.push(name);
       if (options.finishError && name === 'remy_finish_access_notification') return { data: null, error: new Error('synthetic-private-db-error') };
       const signatures: Record<string, string[]> = {
+        remy_review_access_request: ['p_actor','p_user','p_decision'],
         remy_queue_access_request: ['p_user', 'p_email', 'p_name'],
         remy_claim_access_notification: ['p_user', 'p_token', 'p_payload'],
         remy_finish_access_notification: ['p_user', 'p_token', 'p_message_id', 'p_reason'],
@@ -201,7 +204,7 @@ test('names are bounded plain text; metadata, tokens and other requesters never 
   assert.deepEqual(Object.keys(status).sort(), ['notification', 'requestedAt', 'status']);
   assert.equal(await f.helper.ownAccessRequest(user(2)), null);
   assert.equal(f.calls.queries.at(-1)?.userId, id(2));
-  assert.equal(f.calls.queries.at(-1)?.fields, 'requested_at,notification_status');
+  assert.equal(f.calls.queries.at(-1)?.fields, 'email,requested_at,notification_status,access_status');
   await assert.rejects(f.helper.listAccessRequests({ ...owner, email: user().email }), (error: any) => error.status === 403);
   await assert.rejects(f.helper.retryAccessNotification({ ...owner, email: user().email }, id(1)), (error: any) => error.status === 403);
 });
@@ -212,6 +215,7 @@ test('browser roles cannot read, write or invoke access-request RPCs even for th
     await db.query("select set_config('request.jwt.claim.role',$1,false)", [role]); await db.exec(`set role ${role}`);
     await assert.rejects(db.query('select * from remy_access_requests'), /permission denied/);
     await assert.rejects(db.query('delete from remy_access_requests where user_id=$1', [id(1)]), /permission denied/);
+    await assert.rejects(db.query("select remy_review_access_request($1,$2,'approved')", [owner.userId,id(1)]), /permission denied/);
     await assert.rejects(db.query('select remy_queue_access_request($1,$2,null)', [id(1), user().email]), /permission denied/);
     await assert.rejects(db.query("select remy_claim_access_notification($1,$2,'{}')", [id(1), randomUUID()]), /permission denied/);
     await assert.rejects(db.query("select remy_finish_access_notification($1,$2,null,'delivery_failed')", [id(1), randomUUID()]), /permission denied/);
@@ -222,7 +226,7 @@ test('browser roles cannot read, write or invoke access-request RPCs even for th
 test('owner API verifies session and same origin before list/retry or reading the request body', async () => {
   const f = fixture({ configured: false }); await f.helper.queueAccessRequest(user());
   function routes(identity: ReturnType<typeof user> | null) {
-    const http = load('../lib/http.ts', { '@/lib/supabase/server': { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: identity }, error: null }), getClaims: async () => ({ data: { claims: { sub: identity?.id } }, error: null }) } }) }, '@/lib/supabase/config': f.config });
+    const http = load('../lib/http.ts', { '@/lib/supabase/server': { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: identity }, error: null }), getClaims: async () => ({ data: { claims: { sub: identity?.id } }, error: null }) } }) }, '@/lib/supabase/config': f.config, '@/lib/access-requests': f.helper });
     return load('../app/api/access-requests/route.ts', { '@/lib/http': http, '@/lib/access-requests': f.helper });
   }
   const request = new Request('https://remy.example.com/api/access-requests');
@@ -256,4 +260,36 @@ test('pending page authenticates, redirects owner distinctly and renders only th
   assert.match(html, /Your request is saved/); assert.match(html, /notification is still pending/); assert.match(html, /Sign out/);
   assert.ok(!html.includes(owner.email)); assert.ok(!html.includes('notifications@example.com'));
   assert.match(renderToStaticMarkup(await page(user(2))), /No request found yet/);
+});
+
+
+test('only owner reviews pending requests; exact verified membership and immutable decisions', async () => {
+  const f = fixture({configured:false});
+  await f.helper.queueAccessRequest(user(1)); await f.helper.queueAccessRequest(user(2));
+  assert.equal(await f.helper.approvedJournalUser(user(1)),false);
+  await assert.rejects(f.helper.reviewAccessRequest({userId:id(2),email:user(2).email,fullName:null},id(1),'approved'), (error:any)=>error.status===403);
+  const approved=await f.helper.reviewAccessRequest(owner,id(1),'approved');
+  assert.equal(approved.request.accessStatus,'approved');
+  assert.equal((await row(1)).reviewed_by,owner.userId);
+  assert.equal(await f.helper.approvedJournalUser(user(1)),true);
+  assert.equal(await f.helper.approvedJournalUser({...user(1),email:'changed@example.com'}),false);
+  assert.equal(await f.helper.approvedJournalUser({...user(1),email_confirmed_at:null}),false);
+  assert.equal(await f.helper.approvedJournalUser({...user(1),identities:[]}),false);
+  const same=await f.helper.reviewAccessRequest(owner,id(1),'approved');
+  assert.equal(same.request.reviewedAt,approved.request.reviewedAt);
+  await assert.rejects(f.helper.reviewAccessRequest(owner,id(1),'denied'), (error:any)=>error.status===409);
+  await f.helper.reviewAccessRequest(owner,id(2),'denied');
+  assert.equal(await f.helper.approvedJournalUser(user(2)),false);
+  assert.equal((await f.helper.ownAccessRequest(user(2))).status,'denied');
+  assert.equal((await f.helper.queueAccessRequest(user(2))).status,'denied');
+  assert.equal(f.calls.mail.length,0);
+});
+test('approved users authenticate as themselves but cannot enter an owner-only route', async () => {
+  const f=fixture({configured:false}); await f.helper.queueAccessRequest(user()); await f.helper.reviewAccessRequest(owner,id(1),'approved');
+  const identity=user();
+  const http=load('../lib/http.ts', {'@/lib/supabase/server':{createClient:async()=>({auth:{getUser:async()=>({data:{user:identity},error:null}),getClaims:async()=>({data:{claims:{sub:identity.id}},error:null})}})},'@/lib/supabase/config':f.config,'@/lib/access-requests':f.helper});
+  const request=new Request('https://remy.example.com/api/journal');
+  const member=await http.authorize(request);
+  assert.equal(member.userId,identity.id);assert.equal(member.isOwner,false);
+  await assert.rejects(http.authorize(request,false,true),(error:any)=>error.status===403);
 });

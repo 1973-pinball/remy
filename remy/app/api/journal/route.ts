@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     const entries = await listEntries(user.userId);
     const requestedDate = dateSchema.parse(new URL(request.url).searchParams.get('date') ?? localDate(new Date(), profileOf(entries).timezone));
     const date = boundedJournalDate(requestedDate,profileOf(entries).timezone);
-    return json({ entries, summary: summarize(entries, date), user: { id: user.userId, name: user.fullName ?? '', email: user.email }, chatAvailable: !!process.env.OPENAI_API_KEY?.trim() });
+    return json({ entries, summary: summarize(entries, date), user: { id: user.userId, name: user.fullName ?? '', email: user.email, isOwner: user.isOwner === true }, chatAvailable: !!process.env.OPENAI_API_KEY?.trim() });
   } catch (error) { return failure(error); }
 }
 

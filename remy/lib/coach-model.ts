@@ -6,6 +6,7 @@ import {
 } from './domain';
 import { dateSchema, mealSchema, etlSchema } from './validation';
 import { coachProgress, COACH_PRINCIPLES, COACH_REFERENCES } from './coach-context';
+import { calendarDayEnergy } from './calendar-energy';
 import { recoveryContext, recoveryForDate } from './recovery-context';
 import type { CoachImage, CoachMessage, CoachProposal, CoachStyle } from './coach-types';
 
@@ -126,6 +127,7 @@ export function buildCoachContext(entries: Entry[], date: string, now = new Date
     today: {
       ...coachProgress(entries, date), baseline: summary.baseline, manualAdjustment: summary.adjustment,
       planningCalories: summary.target, limitations: summary.limitations,
+      calendarDayEnergy: calendarDayEnergy(entries, date, now),
       carbohydrateReference: { ...summary.carbs, provisionalWorkloadBand: summary.band },
       recovery: recoveryForDate(entries, date, profile.timezone, now),
     },

@@ -1,19 +1,25 @@
 import { createClient } from '@/lib/supabase/server';
 import { allowedEmail, assertSameOrigin, isAllowedEmail } from '@/lib/supabase/config';
 
-export type AuthorizedUser = { userId: string; email: string; fullName: string | null };
+export type AuthorizedUser = { userId: string; email: string; fullName: string | null; isOwner?: boolean };
 
-export async function authorize(request: Request, write = false): Promise<AuthorizedUser> {
+export async function authorize(request: Request, write = false, ownerOnly = false): Promise<AuthorizedUser> {
   allowedEmail();
   const supabase = await createClient();
   if (write) assertSameOrigin(request);
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) throw Object.assign(new Error('Sign in to use your private journal.'), { status: 401 });
   const user = data.user;
-  if (!user.email_confirmed_at || !isAllowedEmail(user.email)) throw Object.assign(new Error('This Remy Mux journal is private to its owner.'), { status: 403 });
+  if (!user.email_confirmed_at || !user.email) throw Object.assign(new Error('Use a verified sign-in.'), { status: 403 });
   const { data: verified, error: claimsError } = await supabase.auth.getClaims();
   if (claimsError || !verified || verified.claims.sub !== user.id || verified.claims.client_id) throw Object.assign(new Error('Use your direct Remy sign-in for this journal action.'), { status: 403 });
-  return { userId: user.id, email: user.email!, fullName: typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : null };
+  const isOwner = isAllowedEmail(user.email);
+  if (!isOwner) {
+    if (ownerOnly) throw Object.assign(new Error('Only the app owner can perform this action.'), {status:403});
+    const { approvedJournalUser } = await import('@/lib/access-requests');
+    if (!await approvedJournalUser(user)) throw Object.assign(new Error('Your Remy Mux access is not approved.'), {status:403});
+  }
+  return { userId: user.id, email: user.email!, isOwner, fullName: typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : null };
 }
 
 export function json(value: unknown, status = 200) {

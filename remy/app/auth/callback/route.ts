@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { appOrigin, isAllowedEmail } from '@/lib/supabase/config';
 import { failure } from '@/lib/http';
-import { queueAccessRequest } from '@/lib/access-requests';
+import { approvedJournalUser, queueAccessRequest } from '@/lib/access-requests';
 
 function redirect(origin: string, path: string) {
   const response = NextResponse.redirect(new URL(path, origin));
@@ -48,6 +48,7 @@ export async function GET(request: Request) {
       }
       if (oauth && !error && user?.email && user.email_confirmed_at && user.identities?.some(identity => identity.provider === 'google')) {
         try {
+          if (await approvedJournalUser(user)) return redirect(origin, '/');
           await queueAccessRequest(user);
           return redirect(origin, '/access-pending');
         } catch {

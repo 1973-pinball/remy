@@ -19,6 +19,18 @@ export default function RequestList({ requests, emailConfigured }: { requests: A
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  async function review(userId: string, decision: 'approved' | 'denied') {
+    setBusy(userId); setMessage('');
+    try {
+      const response = await fetch('/api/access-requests', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'review',userId,decision})});
+      if (!response.ok) throw new Error();
+      const result = await response.json() as {request: AccessRequestSummary};
+      if (result.request.accessStatus !== decision) throw new Error();
+      setMessage(decision === 'approved' ? 'Access approved. This account can sign in to its own journal.' : 'Access denied.');
+      router.refresh();
+    } catch { setMessage('The request could not be reviewed. Refresh and try again.'); }
+    finally { setBusy(null); }
+  }
   async function retry(userId: string) {
     setBusy(userId); setMessage('');
     try {
@@ -36,10 +48,11 @@ export default function RequestList({ requests, emailConfigured }: { requests: A
     {requests.map(request => <article className="card" key={request.userId} style={{ overflowWrap: 'anywhere' }}>
       <h2 style={{ fontSize: 18, margin: '0 0 6px' }}>{request.name || 'Google account'}</h2>
       <p style={{ margin: '0 0 8px' }}>{request.email}</p>
-      <p style={{ fontSize: 13, color: '#64716a' }}>Requested {new Date(request.requestedAt).toLocaleString('en-US', { timeZone: 'UTC' })} UTC · Access pending</p>
+      <p style={{ fontSize: 13, color: '#64716a' }}>Requested {new Date(request.requestedAt).toLocaleString('en-US', { timeZone: 'UTC' })} UTC · Access {request.accessStatus}{request.reviewedAt && ` · Reviewed ${new Date(request.reviewedAt).toLocaleString('en-US', {timeZone:'UTC'})} UTC`}</p>
+      {request.accessStatus === 'pending' && <div style={{display:'flex',gap:12,flexWrap:'wrap',margin:'10px 0'}}><button className="primary-button" disabled={busy !== null} onClick={() => review(request.userId,'approved')}>Approve</button><button className="quiet-button" disabled={busy !== null} onClick={() => review(request.userId,'denied')}>Deny</button></div>}
       <p>{notificationText(request)}</p>
       {request.notification === 'review' && <p style={{ fontSize: 13, lineHeight: 1.6 }}>Check the Resend dashboard before taking further action. Another automatic attempt is disabled to avoid duplicate mail. The request remains available here.</p>}
-      {request.notification === 'queued' && <>
+      {request.accessStatus === 'pending' && request.notification === 'queued' && <>
         <button className="quiet-button" disabled={!emailConfigured || !request.canRetry || busy !== null} onClick={() => retry(request.userId)}>{busy === request.userId ? 'Retrying…' : 'Retry notification'}</button>
         {emailConfigured && !request.canRetry && request.retryAt && <p style={{ fontSize: 13 }}>Retry is available after {new Date(request.retryAt).toLocaleString('en-US', { timeZone: 'UTC' })} UTC. Refresh to check.</p>}
       </>}

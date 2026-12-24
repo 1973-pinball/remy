@@ -9,7 +9,7 @@ export function signInErrorMessage(code: string | undefined) {
     case 'google-cancelled': return 'Google sign-in was cancelled or access was declined. You can try again or use an email link.';
     case 'google-unavailable': return 'Google sign-in is not available yet. Try again after setup is complete, or use an email link.';
     case 'google-failed': return 'Google sign-in could not finish. Try again in the same browser, or open Remy Mux in Chrome or Edge and start there.';
-    case 'owner-only': return 'This journal is private. Sign in with the journal owner’s verified account.';
+    case 'owner-only': return 'Sign in with the configured owner account or an approved Google account.';
     case 'access-request-failed': return 'Your access request could not be saved. Try Google sign-in again. The journal remains private.';
     default: return '';
   }
@@ -50,7 +50,7 @@ export default function LoginForm({ errorCode, googleAvailability }: { errorCode
       {googleAvailability !== 'enabled' && <p role="status" style={{ fontSize: 13, color: '#64716a', lineHeight: 1.5, margin: '10px 0 0' }}>
         {googleAvailability === 'disabled' ? 'Google sign-in is waiting for provider setup. You can use an email link below.' : 'Google sign-in could not be checked. Reload this page to try again, or use an email link below.'}
       </p>}
-      <p style={{ fontSize: 13, color: '#64716a', lineHeight: 1.5, margin: '10px 0 0' }}>New Google accounts send the owner an access request with your name and email. Signing in does not grant access to the private journal.</p>
+      <p style={{ fontSize: 13, color: '#64716a', lineHeight: 1.5, margin: '10px 0 0' }}>New Google accounts send the owner an access request with your name and email. Once approved, you can open your own private journal.</p>
     </div>
     <p style={{ fontSize: 13, color: '#718075', margin: 0 }}>Or sign in by email</p>
     {sent ? <div role="status" style={{ lineHeight: 1.7 }}><strong>Check your inbox.</strong><p>If this is the journal owner’s email, a sign-in link is on its way. Open the newest link in the same browser and on the same device you used here. If your email opens another browser, copy the link into this one.</p><button className="text-button" onClick={() => setSent(false)}>Use another email</button></div> : <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>

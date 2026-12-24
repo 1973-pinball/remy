@@ -5,7 +5,7 @@ import { authorizationId } from '@/lib/mcp-consent';
 import { oauthForm } from '@/lib/mcp-oauth';
 export async function POST(request: Request) {
   try {
-    const user = await authorize(request, true);
+    const user = await authorize(request, true, true);
     const form = await oauthForm(request);
     if (form.getAll('client_id').length !== 1) throw new Error('Invalid connection request.');
     const clientId = authorizationId(form.get('client_id'));

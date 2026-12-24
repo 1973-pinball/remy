@@ -29,7 +29,7 @@ function load(relative: string, dependencies: Record<string, unknown>, globals: 
 }
 
 type User = { id: string; email: string; email_confirmed_at: string | null; identities?: { provider: string }[] };
-function app(options: { availability?: string; user?: User | null; authUrl?: string; startError?: boolean; exchangeError?: boolean; exchangeThrows?: boolean; userError?: boolean; requestError?: boolean; notificationQueued?: boolean } = {}) {
+function app(options: { availability?: string; user?: User | null; authUrl?: string; startError?: boolean; exchangeError?: boolean; exchangeThrows?: boolean; userError?: boolean; requestError?: boolean; notificationQueued?: boolean; approved?: boolean } = {}) {
   const calls = { starts: [] as any[], exchanges: [] as string[], verifications: [] as any[], users: 0, signouts: [] as any[], checks: 0, requests: [] as User[] };
   const auth = {
     async signInWithOAuth(input: unknown) { calls.starts.push(input); return { data: { url: options.authUrl ?? `${project}/auth/v1/authorize?provider=google` }, error: options.startError ? new Error('synthetic-private-provider-error') : null }; },
@@ -44,7 +44,7 @@ function app(options: { availability?: string; user?: User | null; authUrl?: str
     '@/lib/supabase/config': config,
     '@/lib/supabase/server': { async createClient() { return { auth }; } },
     '@/lib/supabase/providers': { async googleSignInAvailability() { calls.checks++; return options.availability ?? 'enabled'; } },
-    '@/lib/access-requests': { async queueAccessRequest(user: User) { calls.requests.push(user); if (options.requestError) throw new Error('synthetic-private-database-error'); return { status: 'pending', notification: options.notificationQueued ? 'queued' : 'sent' }; } },
+    '@/lib/access-requests': { async approvedJournalUser() { return options.approved === true; }, async queueAccessRequest(user: User) { calls.requests.push(user); if (options.requestError) throw new Error('synthetic-private-database-error'); return { status: 'pending', notification: options.notificationQueued ? 'queued' : 'sent' }; } },
     '@/lib/http': { failure(error: { message: string; status?: number }) { return Response.json({ error: error.message }, { status: error.status ?? 400 }); } },
   };
   const start = load('../app/auth/google/route.ts', dependencies);
@@ -202,4 +202,15 @@ test('provider availability reads only public settings and fails closed without 
   }
   const unavailable = load('../lib/supabase/providers.ts', { 'server-only': {}, './config': config }, { fetch: async () => { throw new Error('synthetic-private-provider-error'); } });
   assert.equal(await unavailable.googleSignInAvailability(), 'unavailable');
+});
+
+
+test('approved verified Google user enters their own journal instead of submitting a new request',async()=>{
+  const identity={id:'member-id',email:'member@example.com',email_confirmed_at:'2026-01-01',identities:[{provider:'google'}]};
+  const flow=app({user:identity,approved:true});
+  const response=await flow.callback('/auth/callback?code=valid-code');
+  assert.equal(response.headers.get('location'),origin+'/');
+  assert.equal(flow.calls.requests.length,0);
+  const authorization=await flow.authorize() as {userId:string;isOwner:boolean};
+  assert.equal(authorization.userId,identity.id);assert.equal(authorization.isOwner,false);
 });

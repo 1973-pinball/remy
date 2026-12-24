@@ -129,6 +129,7 @@ function JournalContent() {
       id: string;
       name: string;
       email: string;
+      isOwner?: boolean;
     } | null>(null),
     [modal, setModal] = useState<
       "meal" | "day" | "import" | "run" | "plan" | "drafts" | null
@@ -632,6 +633,7 @@ function JournalContent() {
             <div className={layout.utilityMenu}>
               <button onClick={() => go("Connections")}><Plug size={15} /> Connections</button>
               <button onClick={() => go("Settings")}><Settings size={15} /> Profile & goals</button>
+              {user?.isOwner && !demo && <a href="/access-requests">Access requests</a>}
               <button onClick={() => demo ? toast("Exit sample mode to import your history.") : setModal("import")}><Upload size={15} /> Import history</button>
             </div>
           </details>

@@ -24,7 +24,7 @@ export default async function AccessRequests({ searchParams }: { searchParams: P
   return <main className="page-content" style={{ maxWidth: 820, paddingTop: 40 }}>
     <Brand />
     <h1 style={{ fontSize: 30, fontWeight: 600, letterSpacing: -1 }}>Access requests</h1>
-    <p style={{ color: '#64716a', lineHeight: 1.7 }}>People who signed in with a verified Google account appear here. All requests are pending. This page can retry a notification; it does not grant journal access.</p>
+    <p style={{ color: '#64716a', lineHeight: 1.7 }}>People who signed in with a verified Google account appear here. Approve or deny access to a separate personal journal. Approved accounts cannot see your journal or manage access requests.</p>
     {!result ? <p role="alert">Access requests could not be loaded. Refresh this page to try again.</p> : <>
       {!result.emailConfigured && <p className="notice" role="status">Email setup is incomplete. Requests are saved here while notifications wait.</p>}
       <RequestList requests={result.requests} emailConfigured={result.emailConfigured} />

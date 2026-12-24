@@ -13,7 +13,7 @@ export default async function Consent({ searchParams }: { searchParams: Promise<
   let id: string;
   try { assertMcpEnabled(); id = authorizationId(query.authorization_id); }
   catch { return <main className="page-content"><section className="card"><h1>Connection unavailable</h1><p>Start a new Remy connection, or finish the server setup first.</p><Link href="/">Back to Remy</Link></section></main>; }
-  try { user = await authorize(new Request(`${appOrigin()}/oauth/consent`)); }
+  try { user = await authorize(new Request(`${appOrigin()}/oauth/consent`), false, true); }
   catch (error) {
     if ((error as { status?: number; }).status === 401) redirect(`/oauth/start?authorization_id=${encodeURIComponent(id)}`);
     return <main className="page-content"><section className="card"><h1>Owner account required</h1><p>Only the verified owner can connect this private journal.</p><Link href="/login">Sign in to Remy</Link></section></main>;

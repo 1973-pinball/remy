@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 export const dynamic = 'force-dynamic';
 export default async function Connections({ searchParams }: { searchParams: Promise<{ revoked?: string; }>; }) {
   let user;
-  try { user = await authorize(new Request(`${appOrigin()}/oauth/connections`)); } catch { redirect('/login'); }
+  try { user = await authorize(new Request(`${appOrigin()}/oauth/connections`), false, true); } catch { redirect('/login'); }
   const query = await searchParams, db = createAdminClient();
   const { data: clients, error } = await db.from('remy_mcp_clients').select('client_id,name').eq('owner', user.userId);
   const { data: grants, error: grantError } = await db.from('remy_mcp_grants').select('client_id,approved_at,revoked_at').eq('owner', user.userId);

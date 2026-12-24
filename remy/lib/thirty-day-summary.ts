@@ -1,33 +1,22 @@
 import { addDays, dayBounds, localDate, ofKind, profileOf, type Entry, type Nutrients, type Recovery, type Workout } from './domain';
 import { NUTRITION_KEYS, nutritionHistory, type NutritionHistoryDay } from './nutrition-history';
 import { weightHistory } from './weight-history';
+import { completedCycles, burnForDay, type BurnStatus } from './calendar-energy';
 
 export type SummaryRange = 7 | 14 | 30 | 'ytd' | 'all';
 type NutrientAverage = {
   average: number | null; total: number | null; knownDays: number;
   partialDays: number; completeLogDays: number; historicalDays: number;
 };
-type BurnStatus = 'complete' | 'partial' | 'overlap' | 'missing';
 export type PeriodSummaryDay = NutritionHistoryDay & {
   burnKcal: number | null; burnStatus: BurnStatus; burnCoveredHours: number; hours: number;
 };
-type Cycle = { id: string; start: number; end: number; kcal: number };
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const mean = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 const sum = (values: number[]) => values.length ? values.reduce((total, value) => total + value, 0) : null;
 
 function validDate(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(`${date}T12:00:00Z`)) && new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) === date;
-}
-
-function completedCycles(records: Entry[], from: string, through: string, now: string, timezone: string): Cycle[] {
-  const windowStart = Date.parse(dayBounds(from, timezone).start), windowEnd = Date.parse(dayBounds(through, timezone).end), nowMs = Date.parse(now);
-  return ofKind<Recovery>(records, 'recovery').filter(entry => entry.source === 'whoop').flatMap(entry => {
-    const start = Date.parse(entry.data.start), end = entry.data.end === null ? NaN : Date.parse(entry.data.end);
-    return entry.data.scoreState === 'SCORED' && finite(entry.data.kilojoules) && Number.isFinite(start) && Number.isFinite(end)
-      && end > start && end <= nowMs && start < windowEnd && end > windowStart
-      ? [{id: entry.id, start, end, kcal: entry.data.kilojoules / 4.184}] : [];
-  });
 }
 
 function blankDay(date: string): NutritionHistoryDay {
@@ -38,24 +27,6 @@ function blankDay(date: string): NutritionHistoryDay {
     etlPercent: null, flexPercent: null, runFuelPercent: null, shareStatus: 'no-intake',
     etlPercentRange: null, shareBasis: 'unknown', shareNotes: null,
   };
-}
-
-/** A cycle estimate is allocated uniformly across its elapsed time. This is a
- * retrospective approximation, not hourly measured expenditure. A date with a
- * gap or overlapping cycles cannot supply a complete daily burn estimate. */
-function burnForDay(cycles: Cycle[], start: number, end: number) {
-  const segments = cycles.filter(cycle => cycle.start < end && cycle.end > start)
-    .map(cycle => ({start: Math.max(start, cycle.start), end: Math.min(end, cycle.end), cycle}))
-    .sort((a, b) => a.start - b.start || a.end - b.end || a.cycle.id.localeCompare(b.cycle.id));
-  let covered = 0, cursor = start, overlap = false, kcal = 0;
-  for (const segment of segments) {
-    if (segment.start < cursor) overlap = true;
-    covered += Math.max(0, segment.end - Math.max(cursor, segment.start));
-    cursor = Math.max(cursor, segment.end);
-    kcal += segment.cycle.kcal * (segment.end - segment.start) / (segment.cycle.end - segment.cycle.start);
-  }
-  const status: BurnStatus = overlap ? 'overlap' : covered === end - start ? 'complete' : covered > 0 ? 'partial' : 'missing';
-  return {burnKcal: status === 'complete' ? kcal : null, burnStatus: status, burnCoveredHours: covered / 3_600_000, hours: (end - start) / 3_600_000};
 }
 
 /** Full-history charts use their own inclusive window, independently of the
