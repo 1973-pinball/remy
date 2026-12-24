@@ -1,0 +1,59 @@
+.dialog { max-width: 720px; }
+.composer { margin-bottom: 20px; min-width: 0; scroll-margin-top: 24px; }
+.header { margin-bottom: 18px; }
+.header h2 { margin: 0 0 6px; color: #493852; font-size: 21px; font-weight: 600; letter-spacing: -.4px; }
+.header p { margin: 0; font-size: 13px; line-height: 1.6; color: #75667e; }
+.manual { justify-self: start; }
+.form, .form fieldset { display: grid; gap: 16px; }
+.form fieldset { border: 0; padding: 0; min-width: 0; }
+.form :global(.field) { margin-bottom: 0; }
+.choose { min-height: 44px; justify-content: center; border-color: #d9cce1; background: #f7f1fa; }
+.entryActions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
+.entryActions :global(.field) { width: 170px; max-width: 100%; }
+.entryActions :global(input) { min-height: 44px; }
+.entryActions > button { min-height: 44px; }
+.entryActions .manual { margin-left: auto; font-size: 12px; }
+.submitRow { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+.submitRow > p { max-width: 560px; }
+.submitRow > button { min-height: 44px; flex-shrink: 0; justify-content: center; }
+.manualPanel { min-width: 0; }
+.manualPanel form { min-width: 0; margin-top: 14px; }
+.manualPanel :global(.form-grid) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.manualPanel :global(.form-grid.nutrients) { grid-template-columns: repeat(5,minmax(0,1fr)); }
+.manualPanel :global(.form-details[open] > summary) { margin-bottom: 14px; }
+.manualPanel :global(.microcopy) { margin-top: 8px; }
+.receipt { padding: 14px 16px; margin-bottom: 20px; border: 1px solid #d9e2d3; border-radius: 10px; background: #f4f8f0; }
+.receiptHeading { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; font-size: 13px; font-weight: 600; color: #47613b; }
+.receiptRow { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding-top: 12px; }
+.receiptRow > div { min-width: 0; overflow-wrap: anywhere; }
+.receiptRow strong { display: block; font-size: 14px; font-weight: 550; color: #45394d; }
+.receiptRow p { margin: 4px 0 0; color: #6c6470; font-size: 12px; line-height: 1.5; }
+.receiptRow > button { min-height: 44px; flex-shrink: 0; }
+.editHeading { font-size: 17px; font-weight: 600; margin: 0 0 10px; }
+.feedback { margin: 0; padding: 12px 14px; border-radius: 8px; background: #f7f2eb; color: #68546f; font-size: 13px; line-height: 1.65; }
+.preview { display: flex; align-items: flex-start; gap: 12px; }
+.preview img { max-height: 260px; max-width: min(100%, 420px); border-radius: 10px; object-fit: contain; }
+.savedPhoto img { display: block; max-width: 100%; max-height: 300px; margin-top: 10px; object-fit: contain; border-radius: 8px; }
+.sharing { font-size: 12px; line-height: 1.6; color: #75667e; margin: 0; }
+.sharing a { text-decoration: underline; text-underline-offset: 3px; }
+.form > button { min-height: 44px; justify-content: center; }
+.preview img { min-width: 0; max-width: min(calc(100% - 56px), 420px); }
+.preview > button { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .composer { padding: 17px; }
+  .composer input, .composer textarea, .composer select { font-size: 16px; }
+  .entryActions { gap: 10px; }
+  .entryActions :global(.field) { flex: 1 1 140px; }
+  .entryActions .manual { margin-left: 0; }
+  .submitRow { flex-direction: column; align-items: stretch; gap: 12px; }
+  .manualPanel :global(.form-grid.nutrients) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .manualPanel :global(.form-actions) { gap: 10px; }
+  .manualPanel :global(.form-actions > button) { flex: 1; justify-content: center; min-height: 44px; }
+  .receipt { padding: 12px; }
+  .receiptRow { align-items: flex-start; gap: 10px; }
+}
+@media (max-width: 360px) {
+  .entryActions :global(.field) { flex-basis: 100%; width: 100%; }
+  .entryActions > button { flex: 1; justify-content: center; }
+  .manualPanel :global(.form-grid:not(.nutrients)) { grid-template-columns: minmax(0,1fr); }
+}

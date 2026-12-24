@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Dialog,
   DialogContent,
@@ -28,6 +28,8 @@ import {
   type Plan,
 } from "@/lib/domain";
 import { localClock, formInstant } from "@/lib/form-time";
+import { classifyLoggedFood, isDedicatedRunFuel } from "@/lib/food-logging";
+import { milesFromMeters, milesInputValue, metersFromMilesInput } from "@/lib/run-distance";
 import type { Candidate, ImportPreview } from "@/lib/imports";
 export type SaveRecord = {
   id?: string;
@@ -170,6 +172,7 @@ export function ImportDialog({
     }
   }
   function update(i: number, key: string, value: unknown) {
+    setReviewed(false);
     setPreview((p) =>
       p
         ? {
@@ -238,7 +241,7 @@ export function ImportDialog({
                     <p>{c.reason}</p>
                     <a
                       className="text-button"
-                      href={`/?view=${c.incoming.kind === "meal" ? "Food" : "Training"}&date=${c.incoming.date}#${c.recordId}`}
+                      href={`/?view=${["meal", "dailySummary"].includes(c.incoming.kind) ? "Food" : "Training"}&date=${c.incoming.date}#${c.recordId}`}
                     >
                       Review original record
                     </a>
@@ -295,7 +298,7 @@ export function ImportDialog({
             <p className="muted">
               {fit
                 ? "Original FIT records supply the activity summary. Runs already present from another source are matched where the available timestamps and distances support it."
-                : "ChatGPT history requires an explicit export or pasted transcript. Photos and ambiguous corrections need review. Daily totals are never imported as individual meals."}
+                : "Import reviewed meal records, historical daily summaries, or a dated transcript. Photos and ambiguous corrections need review. Historical daily totals are saved separately from meals."}
             </p>
             <button
               disabled={!text || busy}
@@ -332,6 +335,12 @@ export function ImportDialog({
                 {w}
               </p>
             ))}
+            {preview.candidates.some((candidate) => candidate.kind === "dailySummary") && (
+              <p className="historical-import-note">
+                Historical summaries have unknown food-log coverage. Their totals are used only on dates without saved meal entries.
+                Adding any meal makes the saved meals the source of daily totals; the summary stays available for reference.
+              </p>
+            )}
             <div className="import-rows">
               {preview.candidates.map((c, i) => (
                 <div className="import-row" key={i}>
@@ -347,15 +356,19 @@ export function ImportDialog({
                       }
                     />
                     <strong>
-                      {c.date} · {c.kind}
+                      {c.date} · {c.kind === "dailySummary" ? "Historical daily summary" : c.kind}
                     </strong>
                   </label>
-                  <Input
-                    aria-label={`Entry ${i + 1} title`}
-                    value={c.data.title}
-                    onChange={(e) => update(i, "title", e.target.value)}
-                  />
-                  {c.kind === "meal" ? (
+                  {c.kind === "dailySummary" ? (
+                    <p className="muted">Source daily estimate · coverage unknown · stored separately from meals</p>
+                  ) : (
+                    <Input
+                      aria-label={`Entry ${i + 1} title`}
+                      value={c.data.title}
+                      onChange={(e) => update(i, "title", e.target.value)}
+                    />
+                  )}
+                  {c.kind === "meal" || c.kind === "dailySummary" ? (
                     <>
                       <div className="form-grid nutrients">
                         {(
@@ -389,7 +402,7 @@ export function ImportDialog({
                       </div>
                       <details>
                         <summary>
-                          Review Eat to Live contributions and notes
+                          {c.kind === "dailySummary" ? "Review historical food-group totals and source notes" : "Review Eat to Live contributions and notes"}
                         </summary>
                         <div className="form-grid">
                           {etlFields.map(([key, label, unit]) => (
@@ -416,17 +429,21 @@ export function ImportDialog({
                         <p className="muted">
                           {c.data.notes || "No source notes supplied."}
                         </p>
-                        <small>
-                          Nutrition source: {c.data.confidence}. Time eaten:{" "}
-                          {c.data.mealTime ?? "unknown"}.
-                        </small>
+                        {c.kind === "dailySummary" ? (
+                          <small>Nutrition source: estimate. Coverage: unknown. Source message: {c.data.sourceMessageId}.</small>
+                        ) : (
+                          <small>
+                            Nutrition source: {c.data.confidence}. Time eaten:{" "}
+                            {c.data.mealTime ?? "unknown"}.
+                          </small>
+                        )}
                       </details>
                     </>
                   ) : (
                     <p className="muted">
                       {c.data.distanceMeters == null
                         ? "Distance unknown"
-                        : `${(c.data.distanceMeters / 1000).toFixed(2)} km`}{" "}
+                        : `${milesFromMeters(c.data.distanceMeters).toFixed(2)} mi`}{" "}
                       ·{" "}
                       {c.data.durationSec == null
                         ? "Duration unknown"
@@ -444,7 +461,7 @@ export function ImportDialog({
               />
               <span>
                 I reviewed the selected entries, including portions and
-                corrections.
+                corrections{preview.candidates.some((candidate) => candidate.kind === "dailySummary") ? ", and the unknown coverage of historical summaries" : ""}.
               </span>
             </label>
             <div className="form-actions">
@@ -477,6 +494,11 @@ export function MealDialog({
   workouts,
   onSave,
   onClose,
+  onSaved,
+  presentation = "dialog",
+  descriptionId,
+  initialTitle = "",
+  onDraftStateChange,
 }: {
   entry: Entry<Meal> | null;
   date: string;
@@ -484,15 +506,28 @@ export function MealDialog({
   workouts: Entry<Workout>[];
   onSave: (r: SaveRecord) => Promise<void>;
   onClose: () => void;
+  onSaved?: () => void;
+  presentation?: "dialog" | "inline";
+  descriptionId?: string;
+  initialTitle?: string;
+  onDraftStateChange?: (hasDraft: boolean) => void;
 }) {
-  const [type, setType] = useState(entry?.data.mealType ?? "Dinner"),
+  const [title, setTitle] = useState(entry?.data.title ?? initialTitle),
+    [foodDate, setFoodDate] = useState(entry?.localDate ?? date),
     [confidence, setConfidence] = useState(
       entry?.data.confidence ?? "estimate",
     ),
     [run, setRun] = useState(entry?.data.workoutId ?? "none"),
     [busy, setBusy] = useState(false),
+    [dirty, setDirty] = useState(!!initialTitle),
     [error, setError] = useState("");
+  const draftCallback = useRef(onDraftStateChange);
+  useEffect(() => { draftCallback.current = onDraftStateChange; }, [onDraftStateChange]);
+  useEffect(() => { onDraftStateChange?.(dirty || busy); }, [dirty, busy, onDraftStateChange]);
+  useEffect(() => () => draftCallback.current?.(false), []);
+  useEffect(() => { if (!dirty && !busy && !entry) setFoodDate(date); }, [date, dirty, busy, entry]);
   const meal = entry?.data;
+  const messageTime = useRef(meal?.messageTime ?? null);
   const isCorrection = !!entry?.revision;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -509,9 +544,9 @@ export function MealDialog({
         kind: "meal",
         localDate: mealDate,
         revision: entry?.revision || undefined,
-        data: {
+        data: classifyLoggedFood({
           title: String(f.get("title")),
-          mealType: type,
+          mealType: meal?.mealType ?? "Food",
           mealTime: formInstant(
             mealDate,
             time,
@@ -519,81 +554,79 @@ export function MealDialog({
             entry?.localDate,
             meal?.mealTime,
           ),
-          messageTime: meal?.messageTime ?? new Date().toISOString(),
+          messageTime: messageTime.current ?? (messageTime.current = new Date().toISOString()),
           notes: String(f.get("notes")),
           confidence,
           workoutId: run === "none" ? null : run,
+          ...(meal?.photoId ? { photoId: meal.photoId } : {}),
           calories: num(f.get("calories")),
           carbs: num(f.get("carbs")),
           protein: num(f.get("protein")),
           fat: num(f.get("fat")),
           fiber: num(f.get("fiber")),
           etl,
-        },
+        }),
       });
-      onClose();
+      (onSaved ?? onClose)();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="form-dialog">
-        <DialogHeader>
-          <DialogTitle>
-            {isCorrection ? "Correct this meal" : "Add to your food journal"}
-          </DialogTitle>
-          <DialogDescription>
-            {isCorrection
-              ? "Update the original entry. Its revision history is preserved."
-              : "Use a label, recipe, or reviewed estimate. Leave unknown quantities blank."}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit}>
+  const description = isCorrection
+    ? "Update the original entry. Its revision history is preserved."
+    : "Add any nutrition you know. Leave unknown quantities blank.";
+  const form = <form onSubmit={submit} onChangeCapture={() => setDirty(true)}>
           <Field label="What did you eat?">
-            <Input
+            {presentation === "inline" ? <Textarea
+              id={descriptionId}
+              name="title"
+              required
+              rows={2}
+              maxLength={300}
+              value={title}
+              onChange={event => setTitle(event.target.value)}
+              placeholder="Chickpea bowl, cooked greens, and rice"
+            /> : <Input
               name="title"
               required
               maxLength={300}
-              defaultValue={meal?.title}
+              value={title}
+              onChange={event => setTitle(event.target.value)}
               placeholder="Chickpea bowl, cooked greens, and rice"
-            />
+            />}
           </Field>
-          <div className="form-grid">
-            <Field label="Meal">
-              <Choice
-                label="Meal"
-                value={type}
-                onChange={setType}
-                options={["Breakfast", "Lunch", "Dinner", "Snack", "Run fuel"]}
-              />
-            </Field>
-            <Field label="Food date">
-              <Input
-                name="date"
-                type="date"
-                required
-                defaultValue={entry?.localDate ?? date}
-              />
-            </Field>
-            <Field label="Time eaten (optional)">
-              <Input
-                name="time"
-                type="time"
-                defaultValue={localClock(meal?.mealTime, zone)}
-              />
-            </Field>
-            <Field label="Nutrition source">
-              <Choice
-                label="Nutrition source"
-                value={confidence}
-                onChange={(v) => setConfidence(v as Meal["confidence"])}
-                options={["label", "recipe", "estimate", "unknown"]}
-              />
-            </Field>
-          </div>
+          {isDedicatedRunFuel(title) && <p className="microcopy">Recognized as running fuel. Its calories are included once in your food totals.</p>}
+          <details className="form-details">
+            <summary>Date & details · {foodDate}</summary>
+            <div className="form-grid">
+              <Field label="Food date">
+                <Input
+                  name="date"
+                  type="date"
+                  required
+                  value={foodDate}
+                  onChange={event => setFoodDate(event.target.value)}
+                />
+              </Field>
+              <Field label="Time eaten (optional)">
+                <Input
+                  name="time"
+                  type="time"
+                  defaultValue={localClock(meal?.mealTime, zone)}
+                />
+              </Field>
+              <Field label="Nutrition source">
+                <Choice
+                  label="Nutrition source"
+                  value={confidence}
+                onChange={(v) => { setConfidence(v as Meal["confidence"]); setDirty(true); }}
+                  options={["label", "recipe", "estimate", "unknown"]}
+                />
+              </Field>
+            </div>
+          </details>
           <div className="form-grid nutrients">
             {(["calories", "carbs", "protein", "fat", "fiber"] as const).map(
               (k) => (
@@ -638,44 +671,59 @@ export function MealDialog({
               ))}
             </div>
           </details>
-          <Field label="Link to a completed run">
-            <Select value={run} onValueChange={setRun}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">No linked run</SelectItem>
-                {workouts.map((w) => (
-                  <SelectItem key={w.id} value={w.id}>
-                    {w.localDate} · {w.data.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Portions, recipe, or correction notes">
-            <Textarea
-              name="notes"
-              defaultValue={meal?.notes ?? ""}
-              maxLength={2000}
-              placeholder="Portion sizes and anything uncertain"
-            />
-          </Field>
+          <details className="form-details">
+            <summary>Notes & optional run link</summary>
+            <Field label="Link to a completed run (optional)">
+              <Select value={run} onValueChange={value => { setRun(value); setDirty(true); }}>
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No linked run</SelectItem>
+                  {workouts.map((w) => (
+                    <SelectItem key={w.id} value={w.id}>
+                      {w.localDate} · {w.data.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Portions, recipe, or correction notes">
+              <Textarea
+                name="notes"
+                defaultValue={meal?.notes ?? ""}
+                maxLength={2000}
+                placeholder="Portion sizes and anything uncertain"
+              />
+            </Field>
+          </details>
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
           <div className="form-actions">
-            <button type="button" className="quiet-button" onClick={onClose}>
-              Cancel
+            <button type="button" className="quiet-button" disabled={busy} onClick={onClose}>
+              {presentation === "inline" && !isCorrection ? "Clear" : "Cancel"}
             </button>
             <button disabled={busy} className="primary-button">
               {busy && <LoaderCircle size={16} className="animate-spin" />}
-              {isCorrection ? "Save correction" : "Save meal"}
+              {isCorrection ? "Save correction" : "Save food"}
             </button>
           </div>
-        </form>
+        </form>;
+  if (presentation === "inline") return <div>
+    <p className="microcopy">{description}</p>
+    {form}
+  </div>;
+  return (
+    <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
+      <DialogContent className="form-dialog">
+        <DialogHeader>
+          <DialogTitle>{isCorrection ? "Correct this meal" : "Add to your food journal"}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {form}
       </DialogContent>
     </Dialog>
   );
@@ -830,7 +878,7 @@ export function DayDialog({
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Today’s calorie adjustment</DialogTitle>
+          <DialogTitle>Daily calorie adjustment</DialogTitle>
           <DialogDescription>
             Your baseline is a chosen starting point. Exercise is never added
             automatically.
@@ -935,10 +983,7 @@ export function TrainingDialog({
                     num(f.get("duration")) == null
                       ? null
                       : Number(f.get("duration")) * 60,
-                  distanceMeters:
-                    num(f.get("distance")) == null
-                      ? null
-                      : Number(f.get("distance")) * 1000,
+                  distanceMeters: metersFromMilesInput(String(f.get("distance") ?? ''), d?.distanceMeters),
                   notes: String(f.get("notes")),
                   ...(planned
                     ? {
@@ -996,14 +1041,14 @@ export function TrainingDialog({
                 defaultValue={d?.durationSec == null ? "" : d.durationSec / 60}
               />
             </Field>
-            <Field label="Distance (km)">
+            <Field label="Distance (miles)">
               <Input
                 name="distance"
                 type="number"
                 min="0"
                 step="0.01"
                 defaultValue={
-                  d?.distanceMeters == null ? "" : d.distanceMeters / 1000
+                  milesInputValue(d?.distanceMeters)
                 }
               />
             </Field>
