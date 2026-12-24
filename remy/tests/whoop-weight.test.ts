@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as domain from '../lib/domain';
+import * as scheduledSync from '../lib/scheduled-sync';
 import * as weights from '../lib/weight-history';
 import {daySchema} from '../lib/validation';
 import type {Entry} from '../lib/domain';
@@ -54,7 +55,7 @@ function harness(options:{scope?:string;bodyStatus?:number;cycleStatus?:number;t
   if(url.pathname==='/developer/v2/cycle'&&options.cycleStatus)return Response.json({error:'synthetic cycle failure'},{status:options.cycleStatus});
   return Response.json({records:[],next_token:null});
  };
- const modules:Record<string,unknown>={'server-only':{},'./store':store,'./domain':domain,'./imports':{},'./weight-history':weights};
+ const modules:Record<string,unknown>={'server-only':{},'./store':store,'./domain':domain,'./imports':{},'./weight-history':weights,'./scheduled-sync':scheduledSync};
  const module={exports:{}} as {exports:typeof import('../lib/connections')};
  const environment={env:{WHOOP_CLIENT_ID:'synthetic-app',WHOOP_CLIENT_SECRET:'synthetic-secret',SECRET_ENCRYPTION_KEY:'synthetic-encryption',APP_ORIGIN:'https://remy.example'}};
  new Function('require','module','exports','fetch','process',connectionCode)((name:string)=>{assert.ok(name in modules,name);return modules[name];},module,module.exports,fetch,environment);
