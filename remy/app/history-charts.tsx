@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, ScatterChart, Scatter } from 'recharts';
 import { addDays, localDate, profileOf, type Entry } from '@/lib/domain';
 import { exertionHistory } from '@/lib/exertion-history';
-import { rollingHistory, calendarDays, regressionObservations, fitEnergyRegression, type HistoryRange, type Observation } from '@/lib/history-analytics';
+import { rollingHistory, calendarDays, regressionObservations, fitEnergyRegression, cumulativeEnergyWeight, type HistoryRange, type Observation } from '@/lib/history-analytics';
 import type { NutritionHistoryDay } from '@/lib/nutrition-history';
 import type { WeightHistoryPoint } from '@/lib/weight-history';
 import type { EnergyPoint } from '@/lib/energy-chart-window';
@@ -62,10 +62,53 @@ function WindowInput({label,value,setValue,min=1}:{label:string;value:number;set
   const next=e.target.value;setDraft(next);const n=Number(next);if(next&&Number.isInteger(n)&&n>=min&&n<=90)setValue(n);
  }} onBlur={()=>setDraft(String(value))}/><span>days</span></label>;
 }
+function CumulativePanel({days,weights,from,through,window}:{days:Parameters<typeof cumulativeEnergyWeight>[0];weights:WeightHistoryPoint[];from:string;through:string;window:number}) {
+ const result=useMemo(()=>cumulativeEnergyWeight(days,weights,from,through,window),[days,weights,from,through,window]);
+ const {rows}=result;
+ return <section className={`${styles.panel} ${styles.regressionPanel}`} aria-labelledby="cumulative-energy-title">
+  <div className={styles.panelHeader}><div><h3 id="cumulative-energy-title">Cumulative calorie balance vs. smoothed weight</h3><p>Same calendar dates · separate scales</p></div></div>
+  <div className={styles.regressionStats}>
+   <div><span>Logged net subtotal (kcal)</span><strong>{number(result.totalKcal,0)}</strong></div>
+   <div><span>Matched days</span><strong>{result.matchedDays}/{result.totalDays}</strong></div>
+   <div><span>Verified food-log days</span><strong>{result.verifiedDays}/{result.matchedDays}</strong></div>
+  </div>
+  <p className={styles.shareNote}>Subtotal starts at zero for this lookback and sums only matched logged intake minus estimated burn. Missing days leave gaps and are not estimated; unverified food logs are included. This is not a measured total energy balance.</p>
+  <div className={styles.cumulativePlots}>
+   <div><div className={styles.legend}><span><i style={{background:colors[0]}}/>Cumulative logged net (kcal)</span></div>
+    <div className={styles.chart} aria-label="Cumulative logged calorie balance chart">{result.matchedDays>0?<ResponsiveContainer width="100%" height="100%" initialDimension={{width:320,height:220}}>
+     <LineChart data={rows} accessibilityLayer margin={{top:12,right:12,left:0,bottom:4}}>
+      <CartesianGrid vertical={false} stroke="#e8e1eb" strokeDasharray="3 4"/>
+      <XAxis dataKey="date" tickFormatter={format} tick={{fill:'#776b7d',fontSize:11}} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
+      <YAxis width={57} domain={[(min:number)=>Math.min(0,min),(max:number)=>Math.max(0,max)]} tick={{fill:'#776b7d',fontSize:11}} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>Math.abs(Number(n))>=1000?number(Number(n)/1000,1)+'k':number(Number(n),0)}/>
+      <ReferenceLine y={0} stroke="#9b88a6" strokeDasharray="4 4"/>
+      <Tooltip filterNull={false} content={({active,payload})=>{const row=payload?.[0]?.payload as typeof rows[number]|undefined;return active&&row?<div className={styles.tooltip}><strong>{format(row.date)}, {row.date.slice(0,4)}</strong><p>{row.cumulativeKcal===null?'No matched energy for this date':number(row.cumulativeKcal,0)+' kcal logged subtotal'}</p><p>{row.matchedDays}/{row.elapsedDays} matched days · {row.verifiedDays} verified</p></div>:null;}}/>
+      <Line dataKey="cumulativeKcal" name="Cumulative logged net" stroke={colors[0]} strokeWidth={2} dot={{r:2}} activeDot={{r:5}} connectNulls={false} isAnimationActive={false}/>
+     </LineChart>
+    </ResponsiveContainer>:<p className={styles.noSeries}>No matched energy days in this lookback.</p>}</div>
+   </div>
+   <div><div className={styles.legend}><span><i style={{background:colors[2]}}/>{window}-day smoothed weight (lb)</span></div>
+    <div className={styles.chart} aria-label="Smoothed dated weight chart">{rows.some(r=>r.weightLb!==null)?<ResponsiveContainer width="100%" height="100%" initialDimension={{width:320,height:220}}>
+     <LineChart data={rows} accessibilityLayer margin={{top:12,right:12,left:0,bottom:4}}>
+      <CartesianGrid vertical={false} stroke="#e8e1eb" strokeDasharray="3 4"/>
+      <XAxis dataKey="date" tickFormatter={format} tick={{fill:'#776b7d',fontSize:11}} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
+      <YAxis width={57} domain={['auto','auto']} tick={{fill:'#776b7d',fontSize:11}} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>number(Number(n),1)}/>
+      <Tooltip filterNull={false} content={({active,payload})=>{const row=payload?.[0]?.payload as typeof rows[number]|undefined;return active&&row?<div className={styles.tooltip}><strong>{format(row.date)}, {row.date.slice(0,4)}</strong><p>{row.weightLb===null?'No dated weigh-in':number(row.weightLb,1)+' lb · '+row.weightCount+' dated readings in trailing window'}</p></div>:null;}}/>
+      <Line dataKey="weightLb" name="Smoothed weight" stroke={colors[2]} strokeWidth={2.5} dot={{r:3}} activeDot={{r:5}} connectNulls isAnimationActive={false}/>
+     </LineChart>
+    </ResponsiveContainer>:<p className={styles.noSeries}>No dated weigh-ins in this lookback.</p>}</div>
+   </div>
+  </div>
+  <p className={styles.shareNote}>Weight is averaged over the selected rolling calendar window and plotted only at dated weigh-ins. Connected points guide the eye; intervening weights are unknown. Comparing the two trajectories is descriptive, not a regression or proof of causation.</p>
+ </section>;
+}
 function RegressionPanel({days,weights,from,through}:{days:Parameters<typeof regressionObservations>[0];weights:WeightHistoryPoint[];from:string;through:string}) {
  const [window,setWindow]=useState(7),[includeUnverified,setIncludeUnverified]=useState(true),[coverage,setCoverage]=useState(80);
  const sample=useMemo(()=>regressionObservations(days,weights,from,through,window,includeUnverified,coverage),[days,weights,from,through,window,includeUnverified,coverage]);
  const fit=useMemo(()=>fitEnergyRegression(sample.points),[sample]);
+ const comparison=useMemo(()=>[7,14,21,28].map(target=>{
+  const result=regressionObservations(days,weights,from,through,target,includeUnverified,coverage);
+  return {target,result,fit:fitEnergyRegression(result.points)};
+ }),[days,weights,from,through,includeUnverified,coverage]);
  const fitted=fit&&sample.points.length?[
   {x:Math.min(...sample.points.map(p=>p.x)),y:0},
   {x:Math.max(...sample.points.map(p=>p.x)),y:0},
@@ -77,6 +120,7 @@ function RegressionPanel({days,weights,from,through}:{days:Parameters<typeof reg
    {([{label:'Correlation',value:fit?.r??null},{label:'R²',value:fit?.rSquared??null},{label:'Beta',value:fit?.slope??null},{label:'Intercept',value:fit?.intercept??null}] as const).map(s=><div key={s.label}><span>{s.label}</span><strong>{number(s.value,3)}</strong></div>)}
    <div><span>Observations</span><strong>{sample.points.length}/{sample.blocks}</strong></div>
   </div>
+  <div className={styles.windowComparison}><h4>Compare regression windows</h4><div className={styles.tableScroll}><table><thead><tr><th scope="col">Target</th><th scope="col">Used / candidates</th><th scope="col">r</th><th scope="col">R²</th><th scope="col">Beta</th></tr></thead><tbody>{comparison.map(c=><tr key={c.target}><th scope="row">{c.target}d</th><td>{c.result.points.length}/{c.result.blocks}</td><td>{number(c.fit?.r??null,3)}</td><td>{number(c.fit?.rSquared??null,3)}</td><td>{number(c.fit?.slope??null,3)}</td></tr>)}</tbody></table></div><p className={styles.shareNote}>Same lookback and coverage settings; interval sets differ. Small samples can produce extreme correlations. Beta is lb/week per 1,000 kcal/day.</p></div>
   {sample.points.length>0?<div className={styles.regressionChart} aria-label="Scatter plot of energy balance versus change in weight">
    <ResponsiveContainer width="100%" height="100%" initialDimension={{width:330,height:270}}>
     <ScatterChart margin={{left:0,right:18,top:16,bottom:32}}>
@@ -149,7 +193,9 @@ export function HistoryCharts({records,selectedDate,nutrition,energy,weights}:{r
    <MetricChart title="WHOOP sleep" unit="h" series={series.sleep} dates={dates} window={window} raw={raw}/>
    <MetricChart title="WHOOP strain" unit="score" series={series.strain} dates={dates} window={window} raw={raw} domain={[0,21]}/>
   </div>
+  <CumulativePanel days={regressionDays} weights={weights} from={from} through={through} window={window}/>
   <RegressionPanel days={regressionDays} weights={weights} from={from} through={through}/>
  </>;
 }
+
 

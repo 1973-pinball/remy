@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {rollingHistory, regressionObservations, fitEnergyRegression} from '../lib/history-analytics';
+import {rollingHistory, regressionObservations, fitEnergyRegression, cumulativeEnergyWeight} from '../lib/history-analytics';
 import {addDays} from '../lib/domain';
 test('calendar rolling window ignores absence and weights ETL by classified calories',()=>{
  const items=[{date:'2026-01-01',value:100,weight:100},{date:'2026-01-03',value:50,weight:300}];
@@ -40,4 +40,20 @@ test('dated intervals cross arbitrary calendar boundaries and do not duplicate e
  const observed=regressionObservations(days,weights,'2026-01-01','2026-01-15',7,true,80);
  assert.equal(observed.datedWeights,3);
  assert.ok(observed.points.every(p=>p.from!=='2026-01-01'));
+});
+
+test('cumulative subtotal leaves missing days blank and counts unverified separately',()=>{
+ const days=[{date:'2026-01-01',netKcal:100,complete:true},{date:'2026-01-02',netKcal:null,complete:false},{date:'2026-01-03',netKcal:-50,complete:false},{date:'2026-01-04',netKcal:0,complete:true},{date:'2026-01-05',netKcal:1000,complete:true}];
+ const weights=[{date:'2025-12-31',weightLb:180,measurementDateKnown:true},{date:'2026-01-01',weightLb:178,measurementDateKnown:true},{date:'2026-01-02',weightLb:999,measurementDateKnown:false},{date:'2026-01-04',weightLb:176,measurementDateKnown:true}];
+ const r=cumulativeEnergyWeight(days,weights,'2026-01-01','2026-01-04',3);
+ assert.deepEqual(r.rows.map(d=>d.cumulativeKcal),[100,null,50,50]);
+ assert.deepEqual(r.rows.map(d=>d.weightLb),[179,null,null,176]);
+ assert.deepEqual(r.rows.map(d=>d.matchedDays),[1,1,2,3]);
+ assert.equal(r.totalKcal,50);assert.equal(r.verifiedDays,2);assert.equal(r.totalDays,4);
+ const empty=cumulativeEnergyWeight([],[],'2026-01-01','2026-01-02',7);
+ assert.equal(empty.totalKcal,null);assert.equal(empty.matchedDays,0);
+ assert.ok(empty.rows.every(d=>d.cumulativeKcal===null&&d.weightLb===null));
+ const rebased=cumulativeEnergyWeight(days,weights,'2026-01-03','2026-01-04',7);
+ assert.equal(rebased.totalKcal,-50);
+ assert.equal(rebased.rows[1].weightLb,178);
 });

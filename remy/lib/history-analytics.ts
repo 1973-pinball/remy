@@ -84,3 +84,23 @@ export function fitEnergyRegression(points: readonly {x:number;y:number}[]) {
   return {n,slope,intercept,r,rSquared:r===null?null:r*r,slopeInterval:[slope-t*se,slope+t*se] as [number,number]};
 }
 
+
+/** Running subtotal of observed matched days only, and trailing mean of
+ * genuinely dated weights. Missing energy remains null, never imputed.
+ * Weight is only plotted at actual weigh-ins, including prior readings in
+ * the trailing calendar window where available. */
+export function cumulativeEnergyWeight(days: readonly RegressionDay[], weights: readonly RegressionWeight[], from: string, through: string, window: number) {
+  const dates=Array.from({length:Math.max(0,calendarDays(from,through))},(_,i)=>addDays(from,i));
+  const index=new Map(days.map(d=>[d.date,d]));
+  const dated=new Map(weights.filter(w=>w.measurementDateKnown&&finite(w.weightLb)&&w.weightLb>0).map(w=>[w.date,w.weightLb]));
+  const smoothed=rollingHistory([...dated].map(([date,value])=>({date,value})),dates,window);
+  let total=0,matchedDays=0,verifiedDays=0;
+  const rows=dates.map((date,i)=>{
+    const d=index.get(date);
+    const matched=!!d&&finite(d.netKcal);
+    if(d&&finite(d.netKcal)){total+=d.netKcal;matchedDays++;if(d.complete)verifiedDays++;}
+    return {date,cumulativeKcal:matched?total:null,matchedDays,verifiedDays,elapsedDays:i+1,
+      weightLb:dated.has(date)?smoothed[i].value:null,weightCount:dated.has(date)?smoothed[i].count:0};
+  });
+  return {rows,totalKcal:matchedDays?total:null,matchedDays,verifiedDays,totalDays:dates.length};
+}

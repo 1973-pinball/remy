@@ -115,3 +115,13 @@
 .regressionStats strong { display:block; font-size:22px; font-variant-numeric:tabular-nums; color:#493651; }
 .regressionChart { height:300px; width:100%; }
 @media(max-width:760px){.analyticsGrid{grid-template-columns:1fr}.historyControls{gap:8px 14px}.regressionChart{height:265px}.windowInput input{min-height:44px}}
+
+.cumulativePlots { display:grid; gap:12px; }
+.windowComparison { margin:16px 0 8px; }
+.root .windowComparison h4 { font-size:13px; margin:0 0 6px; color:#483651; }
+.windowComparison .tableScroll { margin-top:6px; }
+.windowComparison table { width:100%; min-width:320px; border-collapse:collapse; font-size:12px; text-align:right; font-variant-numeric:tabular-nums; }
+.windowComparison th,.windowComparison td { padding:9px 6px; border-bottom:1px solid #e8e1eb; white-space:nowrap; }
+.windowComparison thead th { background:#f9f6fa; color:#71617b; font-weight:600; }
+.windowComparison th:first-child { text-align:left; }
+@media(max-width:600px){.windowComparison table{font-size:11px;min-width:285px}.windowComparison th,.windowComparison td{padding:8px 4px}}
