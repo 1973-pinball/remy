@@ -8,7 +8,7 @@ import { opaqueToken, oauthForm } from '@/lib/mcp-oauth';
 export async function POST(request: Request) {
   try {
     assertMcpEnabled();
-    const user = await authorize(request, true, true);
+    const user = await authorize(request, true);
     const form = await oauthForm(request), id = authorizationId(form.get('authorization_id')), decision = form.get('decision');
     if (form.getAll('authorization_id').length !== 1 || form.getAll('decision').length !== 1) throw new Error('Invalid connection request.');
     if (!['approve', 'deny'].includes(String(decision))) throw new Error('Choose whether to connect this app.');
@@ -26,3 +26,4 @@ export async function POST(request: Request) {
     return failure(error);
   }
 }
+

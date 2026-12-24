@@ -11,6 +11,15 @@ function redirect(origin: string, path: string) {
   return response;
 }
 
+function resumeJournal(origin: string, request: Request) {
+  // Resume only the fixed consent page, never an arbitrary next URL.
+  const pending = /(?:^|;\s*)remy-oauth-authorization=([0-9a-f-]{36})(?:;|$)/i.exec(request.headers.get('cookie') ?? '')?.[1];
+  const valid = pending && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pending);
+  const response = redirect(origin, valid ? `/oauth/consent?authorization_id=${pending}` : '/');
+  response.cookies.delete('remy-oauth-authorization');
+  return response;
+}
+
 export async function GET(request: Request) {
   let origin: string;
   try { origin = appOrigin(request); }
@@ -39,16 +48,11 @@ export async function GET(request: Request) {
     if (verified) {
       const { data: { user }, error } = await supabase.auth.getUser();
       if (!error && user?.email_confirmed_at && isAllowedEmail(user.email)) {
-        // Resume only the fixed consent page, never an arbitrary next URL.
-        const pending = /(?:^|;\s*)remy-oauth-authorization=([0-9a-f-]{36})(?:;|$)/i.exec(request.headers.get('cookie') ?? '')?.[1];
-        const valid = pending && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pending);
-        const response = redirect(origin, valid ? `/oauth/consent?authorization_id=${pending}` : '/');
-        response.cookies.delete('remy-oauth-authorization');
-        return response;
+        return resumeJournal(origin, request);
       }
       if (oauth && !error && user?.email && user.email_confirmed_at && user.identities?.some(identity => identity.provider === 'google')) {
         try {
-          if (await approvedJournalUser(user)) return redirect(origin, '/');
+          if (await approvedJournalUser(user)) return resumeJournal(origin, request);
           await queueAccessRequest(user);
           return redirect(origin, '/access-pending');
         } catch {
@@ -62,3 +66,4 @@ export async function GET(request: Request) {
     return redirect(origin, failedPath);
   } catch { return redirect(origin, failedPath); }
 }
+

@@ -15,10 +15,10 @@ function load(file: string, dependencies: Record<string, unknown>, globals: Reco
 }
 class SetupError extends Error {}
 const config = { appOrigin: () => origin, isAllowedEmail: (email: string) => email === 'owner@example.com', SetupError };
-function fixture(options: { active?: boolean; confirmed?: boolean; email?: string; enabled?: boolean; bannedUntil?: string; deletedAt?: string; scopes?: string[] } = {}) {
+function fixture(options: { active?: boolean; confirmed?: boolean; email?: string; enabled?: boolean; bannedUntil?: string; deletedAt?: string; scopes?: string[]; approved?: boolean } = {}) {
   const calls: string[] = [], guard = { generation: 2, provider: 'remy-mcp', version: 5, disabled: false };
   const module = load('../lib/mcp-auth.ts', {
-    'server-only': {}, 'node:crypto': crypto, './supabase/config': config,
+    'server-only': {}, 'node:crypto': crypto, './supabase/config': config, './access-requests': { async approvedJournalUser(){calls.push('approval');return options.approved===true;} },
     './supabase/admin': { createAdminClient() { return {
       auth: { admin: { async getUserById(id: string) { calls.push('user'); assert.equal(id, owner); return { data: { user: { id: owner, email: options.email ?? 'owner@example.com', email_confirmed_at: options.confirmed === false ? null : '2026-01-01', user_metadata: { full_name: 'Owner' }, banned_until: options.bannedUntil, deleted_at: options.deletedAt } }, error: null }; } } },
       async rpc(name: string, input: Record<string, unknown>) { calls.push('grant'); assert.equal(name, 'remy_mcp_authorize_token'); assert.equal(input.p_hash, crypto.createHash('sha256').update(access).digest('hex')); assert.equal(input.p_resource, `${origin}/api/mcp`); return { data: options.active === false ? null : { owner, client_id: client, scopes: options.scopes ?? ['diet:read', 'diet:write'], guard }, error: null }; },
@@ -51,4 +51,12 @@ test('OAuth tokens cannot enter unrestricted journal APIs through browser cookie
     if (oauth) await assert.rejects(http.authorize(new Request(`${origin}/api/journal`)), (error: any) => error.status === 403);
     else assert.equal((await http.authorize(new Request(`${origin}/api/journal`))).userId, owner);
   }
+});
+
+
+test('MCP accepts an approved nonowner and rejects pending or denied identities',async()=>{
+ const approved=fixture({email:'member@example.com',approved:true});
+ assert.equal((await approved.run()).email,'member@example.com');
+ assert.deepEqual(approved.calls,['grant','user','approval']);
+ for(const f of [fixture({email:'member@example.com'}),fixture({email:'member@example.com',approved:false}),fixture({email:'member@example.com',approved:true,confirmed:false})])await assert.rejects(f.run());
 });

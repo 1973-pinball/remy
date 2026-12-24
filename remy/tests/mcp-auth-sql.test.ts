@@ -18,7 +18,8 @@ async function fixture() {
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth; create schema storage;
-    create table auth.users(id uuid primary key);
+    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz);
+    create table auth.identities(user_id uuid,provider text);
     create function auth.uid() returns uuid language sql as 'select nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
     create function auth.role() returns text language sql as 'select current_setting(''request.jwt.claim.role'',true)';
     grant usage on schema auth,storage to authenticated,anon,service_role;
@@ -27,9 +28,10 @@ async function fixture() {
     alter table storage.objects enable row level security;
     create function storage.foldername(text) returns text[] language sql as 'select string_to_array($1,''/'')';
   `);
-  for (const file of ['202610070001_remy.sql', '202611070001_mcp_auth.sql', '202611070002_mcp_food_snapshot.sql'])
+  for (const file of ['202610070001_remy.sql', '202610070002_access_requests.sql', '202611070001_mcp_auth.sql', '202611070002_mcp_food_snapshot.sql', '202612230001_access_review.sql', '202612240001_multi_user_mcp.sql'])
     await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), 'utf8'));
-  await db.query('insert into auth.users values($1),($2)', [owner, otherOwner]);
+  await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'owner@example.com',now()),($2,'member@example.com',now())", [owner, otherOwner]);
+  await db.query("insert into auth.identities(user_id,provider) values($1,'google')",[otherOwner]);
   await db.query('insert into remy_mcp_clients(client_id,owner,name,resource,redirect_uris,enabled) values($1,$2,$3,$4,$5,true),($6,$7,$3,$4,$5,true)',
     [client, owner, 'Synthetic test client', resource, [redirect], otherClient, otherOwner]);
   await db.query("select set_config('request.jwt.claim.role','service_role',false)");
@@ -188,7 +190,7 @@ test('Broker tables and all RPCs are inaccessible to anon and authenticated app 
       ['remy_mcp_exchange_code', [client, hash(), redirect, resource, challenge, hash(), hash(), randomUUID()]],
       ['remy_mcp_refresh_token', [client, tokens.refresh, resource, hash(), hash()]],
       ['remy_mcp_authorize_token', [tokens.access, resource]], ['remy_mcp_revoke_token', [client, tokens.refresh]],
-      ['remy_mcp_revoke_grant', [owner, client]], ['remy_mcp_bump_guard', [owner, true]],
+      ['remy_mcp_revoke_grant', [owner, client]], ['remy_mcp_bump_guard', [owner, true]], ['remy_mcp_client_permitted',[client,owner]],
     ] as const;
     await f.db.exec('reset role');
     await f.db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
@@ -200,4 +202,35 @@ test('Broker tables and all RPCs are inaccessible to anon and authenticated app 
       await f.db.exec('reset role');
     }
   } finally { await f.db.close(); }
+});
+
+
+test('shared ChatGPT client grants approved accounts separate codes, tokens, guards and revocations',async()=>{
+ const f=await fixture();
+ try{
+   const ownerTokens=await f.issue();
+   await f.db.query('update remy_mcp_clients set shared_with_approved=true where client_id=$1',[client]);
+   const request=await f.begin(),memberCode=hash();
+   await assert.rejects(f.decide(request.id,memberCode,true,otherOwner),/REMY_OAUTH_CLIENT_DENIED/);
+   await f.rpc('remy_queue_access_request',[otherOwner,'member@example.com','Member']);
+   await assert.rejects(f.decide(request.id,memberCode,true,otherOwner),/REMY_OAUTH_CLIENT_DENIED/);
+   await f.rpc('remy_review_access_request',[owner,otherOwner,'approved']);
+   assert.equal((await f.decide(request.id,memberCode,true,otherOwner)).approved,true);
+   const memberAccess=hash(),memberRefresh=hash();
+   assert.equal((await f.exchange(memberCode,{access:memberAccess,refresh:memberRefresh})).expires_in,600);
+   const memberIdentity=await f.active(memberAccess);
+   assert.equal(memberIdentity?.owner,otherOwner);
+   assert.equal((await f.active(ownerTokens.access))?.owner,owner);
+   await f.rpc('remy_mcp_save_entries',[otherOwner,JSON.stringify([{id:'mcp-food-proposal:'+randomUUID(),kind:'proposal',source:'remy-chatgpt',data:{mode:'mcp-food',status:'pending'},guard:memberIdentity!.guard}]),null]);
+   const nextAccess=hash(),nextRefresh=hash();
+   assert.equal((await f.refresh(memberRefresh,{access:nextAccess,nextRefresh})).expires_in,600);
+   assert.equal((await f.active(nextAccess))?.owner,otherOwner);
+   await f.rpc('remy_mcp_revoke_grant',[otherOwner,client]);
+   assert.equal(await f.active(nextAccess),null);
+   assert.equal((await f.active(ownerTokens.access))?.owner,owner);
+   const reconnect=await f.begin(),code=hash();await f.decide(reconnect.id,code,true,otherOwner);
+   await f.db.query("update remy_access_requests set access_status='denied' where user_id=$1",[otherOwner]);
+   assert.equal((await f.exchange(code)).error,'invalid_grant');
+   assert.equal((await f.active(ownerTokens.access))?.owner,owner);
+ }finally{await f.db.close();}
 });

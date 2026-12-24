@@ -18,19 +18,26 @@ test('OLS computes slope, intercept, r and confidence interval',()=>{
  assert.equal(fitEnergyRegression([{x:1,y:1},{x:1,y:2},{x:1,y:3}]),null);
  assert.equal(fitEnergyRegression([{x:1,y:1},{x:2,y:2}]),null);
 });
-test('nonoverlapping blocks use dated endpoints and all intervening complete days',()=>{
- const days=Array.from({length:14},(_,i)=>({date:addDays('2026-01-01',i),netKcal:i<7?500:-200,complete:true}));
- const weights=[0,5,7,12].map((i)=>({date:days[i].date,weightLb:180-i/5,measurementDateKnown:true}));
- const result=regressionObservations(days,weights,'2026-01-01','2026-01-14',7);
+test('dated intervals cross arbitrary calendar boundaries and do not duplicate energy dates',()=>{
+ const days=Array.from({length:15},(_,i)=>({date:addDays('2026-01-01',i),netKcal:i<7?500:-200,complete:true}));
+ const weights=[0,5,7,12].map(i=>({date:days[i].date,weightLb:180-i/5,measurementDateKnown:true}));
+ const result=regressionObservations(days,weights,'2026-01-01','2026-01-15',7);
  assert.equal(result.points.length,2);
  assert.equal(result.points[0].x,.5);
  assert.ok(Math.abs(result.points[0].y+1.4)<1e-10);
  assert.equal(result.points[1].x,-.2);
+ assert.equal(result.points[0].through,result.points[1].from);
  days[0].complete=false;
- assert.equal(regressionObservations(days,weights,'2026-01-01','2026-01-14',7).missingEnergy,1);
- assert.equal(regressionObservations(days,weights,'2026-01-01','2026-01-14',7,true).points.length,2);
+ assert.equal(regressionObservations(days,weights,'2026-01-01','2026-01-15',7).missingEnergy,1);
+ assert.equal(regressionObservations(days,weights,'2026-01-01','2026-01-15',7,true).points.length,2);
  days[0].netKcal=null as unknown as number;
- assert.equal(regressionObservations(days,weights,'2026-01-01','2026-01-14',7,true).missingEnergy,1);
+ assert.equal(regressionObservations(days,weights,'2026-01-01','2026-01-15',7,true).missingEnergy,1);
+ const relaxed=regressionObservations(days,weights,'2026-01-01','2026-01-15',7,true,80);
+ assert.equal(relaxed.points.length,2);
+ assert.equal(relaxed.points[0].matchedDays,6);
+ assert.equal(relaxed.points[0].x,.5,'missing date is not treated as zero or imputed into total');
  weights[0].measurementDateKnown=false;
- assert.equal(regressionObservations(days,weights,'2026-01-01','2026-01-14',7).missingWeight,1);
+ const observed=regressionObservations(days,weights,'2026-01-01','2026-01-15',7,true,80);
+ assert.equal(observed.datedWeights,3);
+ assert.ok(observed.points.every(p=>p.from!=='2026-01-01'));
 });

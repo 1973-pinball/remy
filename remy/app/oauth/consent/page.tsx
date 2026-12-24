@@ -13,10 +13,10 @@ export default async function Consent({ searchParams }: { searchParams: Promise<
   let id: string;
   try { assertMcpEnabled(); id = authorizationId(query.authorization_id); }
   catch { return <main className="page-content"><section className="card"><h1>Connection unavailable</h1><p>Start a new Remy connection, or finish the server setup first.</p><Link href="/">Back to Remy</Link></section></main>; }
-  try { user = await authorize(new Request(`${appOrigin()}/oauth/consent`), false, true); }
+  try { user = await authorize(new Request(`${appOrigin()}/oauth/consent`), false); }
   catch (error) {
     if ((error as { status?: number; }).status === 401) redirect(`/oauth/start?authorization_id=${encodeURIComponent(id)}`);
-    return <main className="page-content"><section className="card"><h1>Owner account required</h1><p>Only the verified owner can connect this private journal.</p><Link href="/login">Sign in to Remy</Link></section></main>;
+    return <main className="page-content"><section className="card"><h1>Approved account required</h1><p>Sign in with your own approved Remy account to connect your private journal.</p><Link href="/login">Sign in to Remy</Link></section></main>;
   }
   let pending;
   try {
@@ -37,3 +37,4 @@ export default async function Consent({ searchParams }: { searchParams: Promise<
     <p style={{ marginTop: 20, fontSize: 13 }}>You can revoke access at any time in <Link href="/oauth/connections">Connected apps</Link>. For security, reconnect after 30 days.</p>
   </section></main>;
 }
+

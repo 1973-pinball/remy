@@ -5,7 +5,7 @@ import { authorizationId } from '@/lib/mcp-consent';
 import { oauthForm } from '@/lib/mcp-oauth';
 export async function POST(request: Request) {
   try {
-    const user = await authorize(request, true, true);
+    const user = await authorize(request, true);
     const form = await oauthForm(request);
     if (form.getAll('client_id').length !== 1) throw new Error('Invalid connection request.');
     const clientId = authorizationId(form.get('client_id'));
@@ -14,3 +14,4 @@ export async function POST(request: Request) {
     return new Response(null, { status: 303, headers: { Location: `${appOrigin()}/oauth/connections?revoked=1`, 'Cache-Control': 'private, no-store' } });
   } catch (error) { return failure(error); }
 }
+
