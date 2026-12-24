@@ -25,7 +25,7 @@ export function rollingHistory(observations: readonly Observation[], dates: read
 }
 export type RegressionDay = {date: string; netKcal: number|null; complete: boolean};
 export type RegressionWeight = {date: string; weightLb: number; measurementDateKnown: boolean};
-export type RegressionPoint = {from:string; through:string; days:number; matchedDays:number; verifiedDays:number; coverage:number; x:number; y:number};
+export type RegressionPoint = {from:string; through:string; days:number; matchedDays:number; verifiedDays:number; coverage:number; x:number; y:number; estimatedEndpoints?:number};
 export type ExcludedRegressionInterval = {from:string;through:string;days:number;matchedDays:number;reason:'weigh-in spacing'|'energy coverage'};
 
 /** Anchor disjoint energy intervals to actual dated weigh-ins. Pick the first
@@ -103,4 +103,39 @@ export function cumulativeEnergyWeight(days: readonly RegressionDay[], weights: 
       weightLb:dated.has(date)?smoothed[i].value:null,weightCount:dated.has(date)?smoothed[i].count:0};
   });
   return {rows,totalKcal:matchedDays?total:null,matchedDays,verifiedDays,totalDays:dates.length};
+}
+
+/** Fixed, non-overlapping intervals for an exploratory interpolation sensitivity
+ * check. Only bracketed dates at most maxGap days apart are estimated. No
+ * extrapolation, and synthetic endpoints are explicitly counted. */
+export function interpolatedRegressionObservations(days: readonly RegressionDay[], weights: readonly RegressionWeight[], from:string, through:string, window:number, includeUnverified=false, minCoverage=100, maxGap=28) {
+  if(!Number.isInteger(window)||window<3||window>90||!Number.isFinite(minCoverage)||minCoverage<50||minCoverage>100||!Number.isInteger(maxGap)||maxGap<1)throw new Error('Invalid interpolation settings');
+  const dated=[...new Map(weights.filter(w=>w.measurementDateKnown&&finite(w.weightLb)&&w.weightLb>0&&w.date>=from&&w.date<=through).map(w=>[w.date,w])).values()].sort((a,b)=>a.date.localeCompare(b.date));
+  const index=new Map(days.map(d=>[d.date,d]));
+  const getWeight=(date:string)=>{
+    const exact=dated.find(w=>w.date===date);
+    if(exact)return {value:exact.weightLb,estimated:false};
+    const i=dated.findIndex(w=>w.date>date);
+    if(i<=0)return null;
+    const a=dated[i-1],b=dated[i],span=calendarDays(a.date,b.date)-1;
+    if(span>maxGap)return null;
+    const elapsed=calendarDays(a.date,date)-1;
+    return {value:a.weightLb+(b.weightLb-a.weightLb)*elapsed/span,estimated:true};
+  };
+  const points:RegressionPoint[]=[],excluded:ExcludedRegressionInterval[]=[];
+  let missingWeight=0,missingEnergy=0;
+  if(dated.length>=2)for(let date=dated[0].date;addDays(date,window)<=dated[dated.length-1].date;date=addDays(date,window)){
+    const end=addDays(date,window), a=getWeight(date),b=getWeight(end);
+    let sum=0,matchedDays=0,verifiedDays=0;
+    for(let day=date;day<end;day=addDays(day,1)){
+      const d=index.get(day);
+      if(!d||!finite(d.netKcal)||(!includeUnverified&&!d.complete))continue;
+      sum+=d.netKcal;matchedDays++;if(d.complete)verifiedDays++;
+    }
+    const coverage=100*matchedDays/window;
+    if(!a||!b){missingWeight++;excluded.push({from:date,through:end,days:window,matchedDays,reason:'weigh-in spacing'});continue;}
+    if(!matchedDays||coverage<minCoverage){missingEnergy++;excluded.push({from:date,through:end,days:window,matchedDays,reason:'energy coverage'});continue;}
+    points.push({from:date,through:end,days:window,matchedDays,verifiedDays,coverage,x:sum/matchedDays/1000,y:(b.value-a.value)/window*7,estimatedEndpoints:Number(a.estimated)+Number(b.estimated)});
+  }
+  return {points,blocks:points.length+missingWeight+missingEnergy,missingWeight,missingEnergy,excluded,datedWeights:dated.length};
 }

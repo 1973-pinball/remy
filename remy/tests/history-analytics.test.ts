@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {rollingHistory, regressionObservations, fitEnergyRegression, cumulativeEnergyWeight} from '../lib/history-analytics';
+import {rollingHistory, regressionObservations, fitEnergyRegression, cumulativeEnergyWeight, interpolatedRegressionObservations} from '../lib/history-analytics';
 import {addDays} from '../lib/domain';
 test('calendar rolling window ignores absence and weights ETL by classified calories',()=>{
  const items=[{date:'2026-01-01',value:100,weight:100},{date:'2026-01-03',value:50,weight:300}];
@@ -56,4 +56,18 @@ test('cumulative subtotal leaves missing days blank and counts unverified separa
  const rebased=cumulativeEnergyWeight(days,weights,'2026-01-03','2026-01-04',7);
  assert.equal(rebased.totalKcal,-50);
  assert.equal(rebased.rows[1].weightLb,178);
+});
+test('interpolated regression uses fixed intervals, bounded actual weights and explicit estimated endpoints',()=>{
+ const days=Array.from({length:29},(_,i)=>({date:addDays('2026-01-01',i),netKcal:i<7?100:200,complete:true}));
+ const weights=[0,14,28].map(i=>({date:days[i].date,weightLb:180-i/7,measurementDateKnown:true}));
+ const r=interpolatedRegressionObservations(days,weights,'2026-01-01','2026-01-29',7,true,80);
+ assert.equal(r.points.length,4);
+ assert.deepEqual(r.points.map(p=>p.estimatedEndpoints),[1,1,1,1]);
+ assert.deepEqual(r.points.map(p=>p.y),[-1,-1,-1,-1]);
+ assert.deepEqual(r.points.map(p=>p.x),[.1,.2,.2,.2]);
+ assert.ok(r.points.every(p=>p.days===7));
+ assert.equal(interpolatedRegressionObservations(days,weights,'2026-01-01','2026-01-29',7,true,80,10).points.length,0);
+ days[2].netKcal=null as unknown as number;
+ assert.equal(interpolatedRegressionObservations(days,weights,'2026-01-01','2026-01-29',7,true,100).missingEnergy,1);
+ assert.equal(interpolatedRegressionObservations(days,weights,'2026-01-01','2026-01-29',7,true,80).points.length,4);
 });
