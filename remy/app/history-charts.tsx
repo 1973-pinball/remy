@@ -63,8 +63,8 @@ function WindowInput({label,value,setValue,min=1}:{label:string;value:number;set
  }} onBlur={()=>setDraft(String(value))}/><span>days</span></label>;
 }
 function RegressionPanel({days,weights,from,through}:{days:Parameters<typeof regressionObservations>[0];weights:WeightHistoryPoint[];from:string;through:string}) {
- const [window,setWindow]=useState(7),[includeUnverified,setIncludeUnverified]=useState(false);
- const sample=useMemo(()=>regressionObservations(days,weights,from,through,window,includeUnverified),[days,weights,from,through,window,includeUnverified]);
+ const [window,setWindow]=useState(7),[includeUnverified,setIncludeUnverified]=useState(true),[coverage,setCoverage]=useState(80);
+ const sample=useMemo(()=>regressionObservations(days,weights,from,through,window,includeUnverified,coverage),[days,weights,from,through,window,includeUnverified,coverage]);
  const fit=useMemo(()=>fitEnergyRegression(sample.points),[sample]);
  const fitted=fit&&sample.points.length?[
   {x:Math.min(...sample.points.map(p=>p.x)),y:0},
@@ -72,7 +72,7 @@ function RegressionPanel({days,weights,from,through}:{days:Parameters<typeof reg
  ].map(p=>({...p,y:fit.intercept+fit.slope*p.x})): [];
  return <section className={`${styles.panel} ${styles.regressionPanel}`} aria-labelledby="energy-regression-title">
   <div className={styles.panelHeader}><div><h3 id="energy-regression-title">Energy balance vs. weight change</h3><p>Descriptive regression of saved weight change on logged energy balance</p></div></div>
-  <div className={styles.historyControls}><WindowInput label="Regression window" min={3} value={window} setValue={setWindow}/><label className={styles.historyCheck}><input type="checkbox" checked={includeUnverified} onChange={e=>setIncludeUnverified(e.target.checked)}/>Include unverified food-log coverage</label></div>
+  <div className={styles.historyControls}><WindowInput label="Target regression window" min={3} value={window} setValue={setWindow}/><label className={styles.historyCheck}><input type="checkbox" checked={includeUnverified} onChange={e=>setIncludeUnverified(e.target.checked)}/>Include unverified food-log coverage</label><label className={styles.windowInput}>Minimum matched days<select value={coverage} onChange={e=>setCoverage(Number(e.target.value))}>{[50,60,70,80,90,100].map(n=><option key={n} value={n}>{n}%</option>)}</select></label></div><p className={styles.shareNote}>{includeUnverified||coverage<100?'Exploratory · incomplete coverage can bias estimates.':'Strict · all intervening days must have complete food and burn coverage.'} {sample.datedWeights} dated weigh-ins in this lookback.</p>
   <div className={styles.regressionStats}>
    {([{label:'Correlation',value:fit?.r??null},{label:'R²',value:fit?.rSquared??null},{label:'Beta',value:fit?.slope??null},{label:'Intercept',value:fit?.intercept??null}] as const).map(s=><div key={s.label}><span>{s.label}</span><strong>{number(s.value,3)}</strong></div>)}
    <div><span>Observations</span><strong>{sample.points.length}/{sample.blocks}</strong></div>
@@ -81,18 +81,19 @@ function RegressionPanel({days,weights,from,through}:{days:Parameters<typeof reg
    <ResponsiveContainer width="100%" height="100%" initialDimension={{width:330,height:270}}>
     <ScatterChart margin={{left:0,right:18,top:16,bottom:32}}>
      <CartesianGrid stroke="#e8e1eb" strokeDasharray="3 4"/>
-     <XAxis type="number" dataKey="x" name="Net logged energy" unit="" tickCount={5} tick={{fontSize:11}} domain={['auto','auto']} label={{value:'Net energy (thousand kcal/day)',position:'bottom',offset:12,fontSize:11}}/>
+     <XAxis type="number" dataKey="x" name="Net logged energy" unit="" tickCount={5} tick={{fontSize:11}} domain={['auto','auto']} label={{value:'Matched net energy (1,000 kcal/day)',position:'bottom',offset:12,fontSize:11}}/>
      <YAxis type="number" dataKey="y" name="Weight change" width={44} tickCount={5} tick={{fontSize:11}} domain={['auto','auto']} label={{value:'lb/week',angle:-90,position:'insideLeft',fontSize:10}}/>
      <ReferenceLine x={0} stroke="#957f9f" strokeDasharray="4 3"/>
      <ReferenceLine y={0} stroke="#957f9f" strokeDasharray="4 3"/>
-     <Tooltip content={({active,payload})=>{const p=payload?.[0]?.payload;return active&&p?<div className={styles.tooltip}><strong>{p.from?`${format(p.from)} – ${format(p.through)}`:'Fitted value'}</strong><p>{number(p.x*1000,0)} kcal/day · {number(p.y)} lb/week{p.days?` · ${p.days} measured days`:''}</p></div>:null;}}/>
+     <Tooltip content={({active,payload})=>{const p=payload?.[0]?.payload;return active&&p?<div className={styles.tooltip}><strong>{p.from?`${format(p.from)} – ${format(p.through)}`:'Fitted value'}</strong><p>{number(p.x*1000,0)} kcal/day · {number(p.y)} lb/week{p.days?` · ${p.matchedDays}/${p.days} matched days · ${p.verifiedDays} verified`:''}</p></div>:null;}}/>
      <Scatter name="Observed windows" data={sample.points} fill={colors[0]} isAnimationActive={false}/>
      {fitted.length>0&&<Scatter name="OLS fit" data={fitted} line={{stroke:colors[0],strokeWidth:2}} shape={()=> <g/>} isAnimationActive={false}/>}
     </ScatterChart>
    </ResponsiveContainer>
-  </div>:<p className={styles.classificationEmpty}>No eligible windows yet. Regression needs dated weigh-ins and matched daily food and burn estimates.</p>}
-  <p className={styles.shareNote}>{fit?`Beta: lb/week per 1,000 kcal/day; intercept: lb/week at zero logged net energy. Approximate 95% slope interval: ${number(fit.slopeInterval[0],3)} to ${number(fit.slopeInterval[1],3)} (ordinary OLS assumptions; uncertainty may be understated). `:'At least three eligible observations with different net energy values are required to fit a line. '}{sample.missingWeight} windows lacked sufficiently spaced dated weigh-ins; {sample.missingEnergy} lacked eligible daily energy coverage.</p>
-  <details className={styles.values}><summary>Method and coverage</summary><p className={styles.shareNote}>Non-overlapping calendar blocks, independent of graph smoothing. Within each block, the first and last dated weigh-ins must span at least half the window. Compare only the intervening dates with known calories and complete calendar-day WHOOP burn; normalize observed changes to lb/week and logged energy to thousand kcal/day. Profile weight observations without a measurement date are excluded. By default food logs must be marked complete; the optional exploratory mode includes unverified logs with all saved calorie estimates, not known partial sums. Neither the regression nor correlation establishes causation, measurement accuracy, or dietary needs.</p></details>
+  </div>:<p className={styles.classificationEmpty}>No eligible intervals yet. Try a longer target window or review missing weigh-in or energy coverage.</p>}
+  <p className={styles.shareNote}>{fit?`Beta: lb/week per 1,000 kcal/day; intercept: lb/week at zero logged net energy. Approximate 95% slope interval: ${number(fit.slopeInterval[0],3)} to ${number(fit.slopeInterval[1],3)} (ordinary OLS assumptions; uncertainty may be understated). `:'At least three eligible observations with different net energy values are required to fit a line. '}{sample.missingWeight} candidate intervals lacked suitable weigh-in spacing; {sample.missingEnergy} fell below matched-day coverage.</p>
+  <details className={styles.values}><summary>Method and coverage</summary><p className={styles.shareNote}>Start and end at dated weigh-ins, selecting the nearest interval to the target length (half to twice the target). Energy dates never overlap; adjacent intervals can share a weigh-in, so residuals may be dependent. X is the average logged net energy on matched dates only, not an imputed full-period balance; Y is observed weight change normalized to lb/week. Unknown-date WHOOP profile weights are excluded. Known partial meal totals and incomplete burn are excluded. The exploratory switch permits logged estimates not marked complete; the minimum coverage setting determines how many intervening dates must be matched. Missing dates are not zero or inferred. The fit does not establish causation, measurement accuracy, or dietary needs.</p>
+  <div className={styles.tableScroll}><table><thead><tr><th>Interval</th><th>Matched days</th><th>Weight change rate</th><th>Result</th></tr></thead><tbody>{sample.points.map(p=><tr key={p.from+':'+p.through}><th>{p.from} – {p.through}</th><td>{p.matchedDays}/{p.days} ({number(p.coverage,0)}%)</td><td>{number(p.y)} lb/week</td><td>Included · {p.verifiedDays} verified days</td></tr>)}{sample.excluded.map(p=><tr key={p.from+':'+p.through}><th>{p.from} – {p.through}</th><td>{p.matchedDays}/{p.days}</td><td>—</td><td>Excluded · {p.reason}</td></tr>)}</tbody></table></div></details>
  </section>;
 }
 export function HistoryCharts({records,selectedDate,nutrition,energy,weights}:{records:Entry[];selectedDate:string;nutrition:NutritionHistoryDay[];energy:EnergyPoint[];weights:WeightHistoryPoint[]}) {
@@ -151,3 +152,4 @@ export function HistoryCharts({records,selectedDate,nutrition,energy,weights}:{r
   <RegressionPanel days={regressionDays} weights={weights} from={from} through={through}/>
  </>;
 }
+
