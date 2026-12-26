@@ -642,7 +642,7 @@ export function MealDialog({
                     name={k}
                     type="number"
                     min="0"
-                    step="0.1"
+                    step="any"
                     defaultValue={meal?.[k] ?? ""}
                     placeholder="Unknown"
                   />
@@ -663,7 +663,7 @@ export function MealDialog({
                     name={key}
                     type="number"
                     min="0"
-                    step="0.1"
+                    step="any"
                     defaultValue={(meal as any)?.etl?.[key] ?? ""}
                     placeholder="Unknown"
                   />
