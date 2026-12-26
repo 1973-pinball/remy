@@ -5,7 +5,7 @@ import { summarize, type Entry } from '@/lib/domain';
 import { recoveryForDate } from '@/lib/recovery-context';
 import { overviewEnergy } from '@/lib/overview-energy';
 import { calendarDayEnergy } from '@/lib/calendar-energy';
-import { nutritionHistory } from '@/lib/nutrition-history';
+import { formatEtlPercentBounds, nutritionHistory, shareExplanation } from '@/lib/nutrition-history';
 import { milesFromMeters } from '@/lib/run-distance';
 import styles from './journal-layout.module.css';
 const amount=(n:number|null|undefined,unit='')=>n==null?'—':`${n.toLocaleString('en-US',{maximumFractionDigits:1})}${unit}`;
@@ -38,7 +38,14 @@ export function TodayOverview({records,date,onAdjust,onConnections}:{records:Ent
    {daily.asOf&&<p className={styles.period}>{clock(daily.periodStart)} → {clock(daily.asOf)} · {summary.profile.timezone}</p>}
    <p className={styles.smallNote}>Food and burn use the same local calendar date. WHOOP cycle energy is allocated by elapsed time, so burn is approximate. Today's estimate stops at the last recorded reading. Workout calories are not added again. <button className="text-button" onClick={onConnections}>Sync WHOOP</button></p>
    {cycles.length>0&&<details className={styles.smallDetails}><summary>Source WHOOP cycle details ({cycles.length})</summary><dl>{cycles.map(c=><div key={c.id} id={c.id}><dt>{clock(c.start)} → {clock(c.end)}{c.cycleMetricsScope==='after-selected-period'?' · not yet completed':c.cycleMetricsScope==='ongoing-cycle'?' · in progress':''}</dt><dd>{amount(c.expenditureKcal,' kcal')}</dd></div>)}</dl></details>}
-   <div className={styles.macros}>{(['protein','carbs','fat','fiber'] as const).map(key=><div key={key}><span>{key==='carbs'?'Carbohydrate':key}</span><strong>{amount(summary.totals[key])}<small>g</small></strong><small>{summary.nutritionSource==='historical-summary'?'Source estimate':summary.nutrientCoverage[key].known<summary.meals.length?`${summary.nutrientCoverage[key].known}/${summary.meals.length} meals known`:'Recorded amount'}{key==='protein'?' · usual priority 120–135 g':''}</small></div>)}<div><span>ETL</span><strong>{amount(nutrition.etlPercent)}{nutrition.etlPercent!==null&&<small>%</small>}</strong><small>{nutrition.etlPercent===null?'Classification unavailable':nutrition.etlPercentRange?'Source range midpoint':'Classified intake'}</small></div></div>
+   <div className={styles.macros}>
+    {(['protein','carbs','fat','fiber'] as const).map(key=><div key={key}><span>{key==='carbs'?'Carbohydrate':key}</span><strong>{amount(summary.totals[key])}<small>g</small></strong><small>{summary.nutritionSource==='historical-summary'?'Source estimate':summary.nutrientCoverage[key].known<summary.meals.length?`${summary.nutrientCoverage[key].known}/${summary.meals.length} meals known`:'Recorded amount'}{key==='protein'?' · usual priority 120–135 g':''}</small></div>)}
+    <div title={shareExplanation[nutrition.shareStatus]}>
+     <span>ETL</span>
+     <strong>{nutrition.etlPercentBounds ? formatEtlPercentBounds(nutrition.etlPercentBounds) : amount(nutrition.etlPercent)}{nutrition.etlPercent !== null && <small>%</small>}</strong>
+     <small>{nutrition.etlPercentBounds ? 'Possible range · classification incomplete' : nutrition.etlPercent === null ? 'Classification unavailable' : nutrition.etlPercentRange ? 'Source range midpoint' : 'Classified intake'}</small>
+    </div>
+   </div>
   </section>
   <section className={`card ${styles.movement}`}>
    <div className={styles.sectionHead}><h2><Footprints size={18}/>Running & recovery</h2></div>

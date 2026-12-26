@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Activity, Info } from "lucide-react";
 import { HistoryCharts } from "./history-charts";
-import { nutritionHistory, type NutritionHistoryDay } from "@/lib/nutrition-history";
+import { formatEtlPercentBounds, nutritionHistory, shareExplanation, type NutritionHistoryDay } from "@/lib/nutrition-history";
 import { dailyEnergyHistory, nutritionPeriodSummary, type SummaryRange } from "@/lib/thirty-day-summary";
 import { weightHistory } from "@/lib/weight-history";
 import { type EnergyPoint } from "@/lib/energy-chart-window";
@@ -82,13 +82,17 @@ export function NutritionTrends({records,selectedDate,onOpenDate}:{records:Entry
       <p>Today is excluded from averages until it is complete as a calendar day. The date above sets the end of the lookback and recent graph views.</p>
     </div></details>
     <HistoryCharts records={records} selectedDate={selectedDate} nutrition={days} energy={energyDays} weights={weights}/>
-    <details className={styles.values}><summary>About partial logs & missing values</summary><div className={styles.note}><Info size={16}/><p>These are recorded amounts, not assumed full-day intake. Known partial sums keep their coverage in the tooltip. Missing days are excluded from rolling averages; tooltips report known-day coverage. The weight graph uses only observed dates. ETL balance needs a regular-flex classification; running-fuel percentages remain unknown when that breakdown is missing. Saved meals take precedence over historical nutrition totals for the same date.</p></div></details>
+    <details className={styles.values}><summary>About partial logs & missing values</summary><div className={styles.note}><Info size={16}/><p>These are recorded amounts, not assumed full-day intake. Known partial sums keep their coverage in the tooltip. Missing days are excluded from rolling averages; tooltips report known-day coverage. The weight graph uses only observed dates. The daily table shows possible ETL ranges when calories are known and flex classification is incomplete. ETL averages and the chart use classified values or reviewed estimates. Running-fuel percentages remain unknown when that breakdown is missing. Saved meals take precedence over historical nutrition totals for the same date.</p></div></details>
     <details className={styles.values}>
       <summary>Daily history · {recorded} recorded {recorded===1?'day':'days'}</summary>
       <div className={styles.tableScroll} tabIndex={0} role="region" aria-label="Daily nutrition history"><table>
         <thead><tr><th scope="col">Date</th><th scope="col">kcal</th>{nutrients.map(n=><th scope="col" key={n.key}>{n.label} · g</th>)}{shares.map(s=><th scope="col" key={s.key}>{s.label} · %</th>)}<th scope="col">Coverage</th></tr></thead>
         <tbody>{[...days].reverse().map(day=><tr key={day.date}><th scope="row"><button type="button" onClick={()=>onOpenDate(day.date)}>{fullDate(day.date)}</button></th>
-          {(["calories","protein","carbs","fat","fiber","etlPercent","flexPercent","runFuelPercent"] as const).map(key=><td key={key}>{day[key]==null?"—":day[key].toLocaleString("en-US",{maximumFractionDigits:1})}</td>)}
+          {(["calories","protein","carbs","fat","fiber","etlPercent","flexPercent","runFuelPercent"] as const).map(key=>
+            key === "etlPercent" && day.etlPercentBounds
+              ? <td key={key} title={shareExplanation[day.shareStatus]}>{formatEtlPercentBounds(day.etlPercentBounds)} possible</td>
+              : <td key={key}>{day[key]==null?"—":day[key].toLocaleString("en-US",{maximumFractionDigits:1})}</td>
+          )}
           <td>{sourceLabel(day)}{day.source==="meals"&&Object.values(day.coverage).some(c=>c.known<c.total)?" · some values missing":""}</td></tr>)}</tbody>
       </table></div>
     </details>

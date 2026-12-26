@@ -14,6 +14,7 @@ export interface NutritionHistoryDay extends Nutrients {
   flexPercent: number | null;
   runFuelPercent: number | null;
   etlPercentRange: [number, number] | null;
+  etlPercentBounds: [number, number] | null;
   shareBasis: 'meal-estimates' | 'daily-conversation-estimate' | 'historical-conversation-estimate' | 'unknown';
   shareNotes: string | null;
   shareStatus: 'known' | 'no-intake' | 'missing-calories' | 'missing-classification' | 'invalid-classification' | 'zero-calories' | 'stale-classification';
@@ -35,8 +36,8 @@ export function nutritionHistory(entries: Entry[], through: string, range: Nutri
     let shareStatus: NutritionHistoryDay['shareStatus'] = 'known';
     if (!records.length) shareStatus = 'no-intake';
     else if (records.some(r => !known(r.calories))) shareStatus = 'missing-calories';
+    else if (records.some(r => known(r.etl?.flexCalories) && r.etl.flexCalories > r.calories!)) shareStatus = 'invalid-classification';
     else if (records.some(r => !known(r.etl?.flexCalories))) shareStatus = 'missing-classification';
-    else if (records.some(r => r.etl!.flexCalories! > r.calories!)) shareStatus = 'invalid-classification';
     const calories = records.reduce((sum, r) => sum + (known(r.calories) ? r.calories : 0), 0);
     if (shareStatus === 'known' && calories === 0) shareStatus = 'zero-calories';
     const flex = records.reduce((sum, r) => sum + (known(r.etl?.flexCalories) ? r.etl.flexCalories : 0), 0);
@@ -45,6 +46,19 @@ export function nutritionHistory(entries: Entry[], through: string, range: Nutri
     let flexPercent = shareStatus === 'known' ? flex / calories * 100 : null;
     let runFuelPercent = fuelKnown && calories > 0 ? fuel / calories * 100 : null;
     let etlPercentRange: [number,number] | null = null;
+    let etlPercentBounds: [number, number] | null = null;
+    if (shareStatus === 'missing-classification' && calories > 0) {
+      // Unclassified energy could be regular flex, except for known running fuel.
+      const possibleAdditionalFlex = records.reduce((sum, r) => {
+        if (known(r.etl?.flexCalories) || !known(r.calories)) return sum;
+        const runFuel = r.etl?.runFuelCalories;
+        return sum + r.calories - (known(runFuel) && runFuel <= r.calories ? runFuel : 0);
+      }, 0);
+      etlPercentBounds = [
+        Math.max(0, calories - flex - possibleAdditionalFlex) / calories * 100,
+        (calories - flex) / calories * 100,
+      ];
+    }
     let shareBasis: NutritionHistoryDay['shareBasis'] = shareStatus === 'known' ? 'meal-estimates' : 'unknown';
     let shareNotes: string | null = null;
     const reviewed = dailyClassification(entries, date);
@@ -54,6 +68,7 @@ export function nutritionHistory(entries: Entry[], through: string, range: Nutri
       if (known(sourceFlex) && sourceFlex <= source.totalCalories) {
         flexPercent = sourceFlex / source.totalCalories * 100;
         if (range) etlPercentRange = [(1-range[1]/source.totalCalories)*100,(1-range[0]/source.totalCalories)*100];
+        etlPercentBounds = null;
         runFuelPercent = known(source.runFuelCalories) ? source.runFuelCalories / source.totalCalories * 100 : runFuelPercent;
         shareStatus = 'known';
         shareBasis = source.convention === 'training-fuel-neutral' ? 'daily-conversation-estimate' : 'historical-conversation-estimate';
@@ -64,12 +79,17 @@ export function nutritionHistory(entries: Entry[], through: string, range: Nutri
       shareNotes = 'Food entries changed after this daily source estimate was reconciled. Its classification is withheld until reviewed again.';
     }
     result.push({date, ...progress.totals, source: progress.nutritionSource, foodComplete: progress.foodComplete,
-      coverage: progress.nutrientCoverage, shareStatus, shareBasis, shareNotes, etlPercentRange,
+      coverage: progress.nutrientCoverage, shareStatus, shareBasis, shareNotes, etlPercentRange, etlPercentBounds,
       etlPercent: flexPercent === null ? null : 100 - flexPercent,
       flexPercent, runFuelPercent,
     });
   }
   return result;
+}
+
+export function formatEtlPercentBounds(bounds: [number, number]): string {
+  const [low, high] = bounds.map(percent => percent.toLocaleString('en-US', {maximumFractionDigits: 1}));
+  return low === high ? `${low}%` : `${low}–${high}%`;
 }
 
 export const shareExplanation: Record<NutritionHistoryDay['shareStatus'], string> = {

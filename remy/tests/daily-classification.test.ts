@@ -12,6 +12,7 @@ const annotation=(changes:Partial<DailyNutritionClassification>={}):Entry=>({id:
 test('daily source classification fills missing meal fields without adding food or assuming missing fuel is zero',()=>{
  const records=[meal,annotation()],before=structuredClone(records),day=nutritionHistory(records,date,'all')[0];
  assert.equal(day.etlPercent,80);assert.equal(day.flexPercent,20);assert.equal(day.runFuelPercent,null);
+ assert.equal(day.etlPercentBounds,null);
  assert.equal(day.calories,2000);assert.equal(day.protein,120);assert.equal(day.shareBasis,'daily-conversation-estimate');
  const coach=coachProgress(records,date);assert.equal(coach.flex.value,400);assert.equal(coach.flex.loggedPercent,20);assert.equal(coach.foodComplete,false);
  assert.deepEqual(records,before);

@@ -25,7 +25,7 @@ function blankDay(date: string): NutritionHistoryDay {
     source: 'unknown', foodComplete: false,
     coverage: Object.fromEntries(NUTRITION_KEYS.map(key => [key, {known: 0, total: 0, complete: false}])) as NutritionHistoryDay['coverage'],
     etlPercent: null, flexPercent: null, runFuelPercent: null, shareStatus: 'no-intake',
-    etlPercentRange: null, shareBasis: 'unknown', shareNotes: null,
+    etlPercentRange: null, etlPercentBounds: null, shareBasis: 'unknown', shareNotes: null,
   };
 }
 
