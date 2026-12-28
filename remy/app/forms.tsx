@@ -575,8 +575,8 @@ export function MealDialog({
     }
   }
   const description = isCorrection
-    ? "Update the original entry. Its revision history is preserved."
-    : "Add any nutrition you know. Leave unknown quantities blank.";
+    ? "Update the original entry. Calories, flex, and run fuel are required so its ETL share stays classified."
+    : "Add any nutrition you know. Calories, flex, and run fuel are required; leave other quantities blank when unknown.";
   const form = <form onSubmit={submit} onChangeCapture={() => setDirty(true)}>
           <Field label="What did you eat?">
             {presentation === "inline" ? <Textarea
@@ -643,29 +643,31 @@ export function MealDialog({
                     type="number"
                     min="0"
                     step="any"
+                    required={k === "calories"}
                     defaultValue={meal?.[k] ?? ""}
-                    placeholder="Unknown"
+                    placeholder={k === "calories" ? "Required" : "Unknown"}
                   />
                 </Field>
               ),
             )}
           </div>
-          <details className="form-details">
-            <summary>Eat to Live contributions</summary>
+          <details className="form-details" open>
+            <summary>ETL classification & contributions</summary>
             <p className="muted">
               Amounts in this meal only. Flex and run fuel are parts of its
               calories, not additional calories.
             </p>
             <div className="form-grid">
-              {etlFields.map(([key, label, unit]) => (
+              {[...etlFields.slice(10), ...etlFields.slice(0, 10)].map(([key, label, unit]) => (
                 <Field key={key} label={`${label} (${unit})`}>
                   <Input
                     name={key}
                     type="number"
                     min="0"
                     step="any"
+                    required={key === "flexCalories" || key === "runFuelCalories"}
                     defaultValue={(meal as any)?.etl?.[key] ?? ""}
-                    placeholder="Unknown"
+                    placeholder={key === "flexCalories" || key === "runFuelCalories" ? "Required" : "Unknown"}
                   />
                 </Field>
               ))}

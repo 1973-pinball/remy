@@ -45,7 +45,7 @@ const draft = () => ({
     title: 'Synthetic oats', mealType: 'Breakfast', mealTime: null,
     notes: 'Portion estimated from the supplied description.', workoutId: null,
     calories: 500, carbs: 70, protein: 25, fat: 15, fiber: 12,
-    etl: Object.fromEntries(ETL_FIELDS.map(key => [key, null])),
+    etl: { ...Object.fromEntries(ETL_FIELDS.map(key => [key, null])), flexCalories: 0, runFuelCalories: 0 },
   },
   assumptions: ['One serving; preparation not measured.'],
 });
@@ -87,9 +87,15 @@ test('retry digest binds the message, date, response style and photo content', (
     request({ image: png, message: 'A different meal' }),
     request({ image: png, date: '2026-04-03' }),
     request({ image: png, style: 'short' }),
+    request({ image: png, target: { kind: 'meal', id: 'selected-meal', revision: 1 } }),
     request(),
     request({ image: { ...png, base64: Buffer.concat([Buffer.from(png.base64, 'base64'), Buffer.from([0])]).toString('base64') } }),
   ]) assert.notEqual(coachRequestDigest(changed), original);
+});
+
+test('targetless coach requests keep their pre-deployment retry digests', () => {
+  assert.equal(coachRequestDigest(request()), '18fd93f476d43b14ebb29dd6c4a77ccf10e8c32b95fd60102de8e5529d39516b');
+  assert.equal(coachRequestDigest(request({ image: png })), '13be65d548621efeaa1275f0c70145a153356e144a1da38344e44eb083fca58a');
 });
 
 test('model context excludes identity, raw provider data, routes, credentials and original imports', () => {
@@ -126,6 +132,16 @@ test('model context excludes identity, raw provider data, routes, credentials an
   }]);
   assert.equal(result.today.foodComplete, false);
   assert.equal(result.today.planningCalories, DEFAULT_PROFILE.baseline);
+});
+
+test('a selected meal is projected explicitly with its exact identity and no private fields', () => {
+  const selected = entry('meal', 'selected-meal', { ...meal, photoId: 'private/photo.jpg', raw: 'PRIVATE_RAW' });
+  const result = buildCoachContext([selected], date, now, selected.id);
+  assert.equal(result.selectedMeal?.id, selected.id);
+  assert.equal(result.selectedMeal?.revision, selected.revision);
+  assert.equal(result.selectedMeal?.title, meal.title);
+  assert.doesNotMatch(JSON.stringify(result.selectedMeal), /PRIVATE_RAW|private\/photo/);
+  assert.equal(buildCoachContext([selected], date, now).selectedMeal, null);
 });
 
 test('context preserves unknown intake and bounds date ranges, detail counts and conversation history', () => {
@@ -233,6 +249,10 @@ test('coach output validates reviewable numbers and rejects unexpected or excess
     { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, calories: -1 } }] },
     { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, calories: 20000 } }] },
     { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, calories: '500' } }] },
+    { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, calories: null } }] },
+    { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, etl: { ...draft().meal.etl, flexCalories: null } } }] },
+    { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, etl: { ...draft().meal.etl, runFuelCalories: null } } }] },
+    { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, calories: 100, etl: { ...draft().meal.etl, flexCalories: 80, runFuelCalories: 30 } } }] },
     { text: 'Invalid', drafts: [{ ...draft(), meal: { ...draft().meal, confidence: 'label' } }] },
   ]) assert.equal(coachOutputSchema.safeParse(bad).success, false);
 });
@@ -263,6 +283,11 @@ test('model request uses server authentication, no storage, strict structured ou
   assert.match(body.instructions, /Response length: short/);
   assert.match(body.instructions, /including short replies and photo estimates/);
   assert.match(body.instructions, /Draft estimate - review to save/);
+  assert.match(body.instructions, /explicit numeric flexCalories and runFuelCalories/);
+  assert.match(body.instructions, /Estimate raw and cooked vegetables, beans, soy, fruit, starch, nuts and seeds, flax, avocado, and dried fruit separately/);
+  assert.match(body.instructions, /use an ordinary serving estimate scaled to the portion eaten/);
+  assert.match(body.instructions, /clearly absent use 0\. Use null when the amount or presence cannot reasonably be estimated/);
+  assert.match(body.instructions, /this serving/);
   assert.match(body.instructions, /Never describe a new draft as logged, saved, added, updated, corrected or recorded/);
 });
 
@@ -289,6 +314,10 @@ test('direct food logging sends only the current food and date context without e
   assert.doesNotMatch(JSON.stringify(sent), /PRIVATE_PREVIOUS_MEAL|PRIVATE_PREVIOUS_CONVERSATION|Draft estimate - review to save/);
   assert.match(sent.instructions, /Return only action "add" with targetId null/);
   assert.match(sent.instructions, /date selector is authoritative/);
+  assert.match(sent.instructions, /numeric flexCalories and runFuelCalories/);
+  assert.match(sent.instructions, /fill in the detailed ETL contribution fields/);
+  assert.match(sent.instructions, /use an ordinary serving estimate scaled to the portion eaten/);
+  assert.match(sent.instructions, /including ingredients that might be hidden in a mixed dish/);
   assert.match(sent.instructions, /Do not request review or confirmation/);
 });
 

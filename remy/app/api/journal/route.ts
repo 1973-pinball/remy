@@ -1,6 +1,6 @@
 import { authorize, body, json, failure } from '@/lib/http';
 import { getEntry, listEntries, saveEntry, undo, deleteJournal, operationGuard, type OperationGuard } from '@/lib/store';
-import { dateSchema, mealSchema, profileSchema, daySchema, planSchema, workoutSchema } from '@/lib/validation';
+import { classifiedMealSchema, dateSchema, mealSchema, profileSchema, daySchema, planSchema, workoutSchema } from '@/lib/validation';
 import { summarize, localDate, profileOf, type Kind } from '@/lib/domain';
 import { assertJournalDate } from '@/lib/journal-date';
 import { boundedJournalDate } from '@/lib/journal-navigation';
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     if (b.action === 'undo') return json(await undo(user.userId, String(b.id), Number(b.revision), guard));
 
     const kind = b.kind as Kind;
-    const schemas = { meal: mealSchema, savedMeal: mealSchema, profile: profileSchema, day: daySchema, plan: planSchema, workout: workoutSchema };
+    const schemas = { meal: b.deleted ? mealSchema : classifiedMealSchema, savedMeal: mealSchema, profile: profileSchema, day: daySchema, plan: planSchema, workout: workoutSchema };
     if (!Object.hasOwn(schemas, kind)) throw new Error('Unsupported record type.');
     if (b.revision != null && (!Number.isSafeInteger(b.revision) || b.revision < 1)) throw new Error('A valid revision is required.');
     const schema = schemas[kind as keyof typeof schemas];

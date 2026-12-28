@@ -1,6 +1,6 @@
 import { localDate, type Entry, type Meal } from './domain';
 import { classifyLoggedFood } from './food-logging';
-import { mealSchema } from './validation';
+import { classifiedMealSchema } from './validation';
 import { decideCoach, sendCoach, type CoachStore } from './coach-service';
 import type { CoachRequest } from './coach-model';
 import type { OperationGuard } from './store';
@@ -14,9 +14,9 @@ const addOnlyMessage = 'Describe the new food you ate. To change an existing ent
 const conflict = (message: string) => Object.assign(new Error(message), { status: 409 });
 function classifyFood(meal: Meal) {
   const fuel = meal.etl?.runFuelCalories;
-  const explicitFuel = meal.mealType === 'Run fuel' && typeof fuel === 'number' && Number.isFinite(fuel) && fuel >= 0
+  const explicitFuel = meal.mealType === 'Run fuel' && typeof fuel === 'number' && Number.isFinite(fuel) && fuel > 0
     && typeof meal.calories === 'number' && Number.isFinite(meal.calories) && fuel <= meal.calories;
-  const classified = mealSchema.parse(classifyLoggedFood({ ...meal, mealType: explicitFuel ? 'Run fuel' : 'Food' }));
+  const classified = classifiedMealSchema.parse(classifyLoggedFood({ ...meal, mealType: explicitFuel ? 'Run fuel' : 'Food' }));
   return { ...classified, etl: classified.etl ?? {} };
 }
 

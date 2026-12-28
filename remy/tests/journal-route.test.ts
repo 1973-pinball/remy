@@ -20,14 +20,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const meal = { title: 'Test meal', mealType: 'Lunch', mealTime: '2026-10-06T16:00:00Z', messageTime: null, notes: '', confidence: 'label', workoutId: null, calories: 500, carbs: 75, protein: 20, fat: 10, fiber: 12 };
+const meal = { title: 'Test meal', mealType: 'Lunch', mealTime: '2026-10-06T16:00:00Z', messageTime: null, notes: '', confidence: 'label', workoutId: null, calories: 500, carbs: 75, protein: 20, fat: 10, fiber: 12, etl: { flexCalories: 0, runFuelCalories: 0 } };
 const mealBody = { kind: 'meal', localDate: '2026-10-06', data: meal };
 
 function harness(input: unknown, options: { slow?: boolean; deleting?: boolean; existing?: domain.Entry[] } = {}) {
   let generation = 1;
   let deleting = options.deleting ?? false;
   const captured: object[] = [];
-  const writes: { kind: string; guard: object; revision?: number }[] = [];
+  const writes: { kind: string; guard: object; revision?: number; id?: string; deleted?: boolean }[] = [];
   let deletions = 0;
   const bodyStarted = deferred<void>();
   const bodyReady = deferred<unknown>();
@@ -44,9 +44,9 @@ function harness(input: unknown, options: { slow?: boolean; deleting?: boolean; 
       return options.existing?.find(entry => entry.id === id) ?? null;
     },
     async listEntries() { return options.existing ?? []; },
-    async saveEntry(_owner: string, record: { guard?: { generation: number }; expectedRevision?: number }) {
+    async saveEntry(_owner: string, record: { id?: string; guard?: { generation: number }; expectedRevision?: number; deleted?: boolean }) {
       verify(record.guard);
-      writes.push({ kind: 'save', guard: record.guard!, revision: record.expectedRevision });
+      writes.push({ kind: 'save', guard: record.guard!, revision: record.expectedRevision, id: record.id, deleted: record.deleted });
       return { entry: record, duplicate: false };
     },
     async undo(_owner: string, _id: string, revision: number, guard?: { generation: number }) {
@@ -133,6 +133,27 @@ test('ordinary writes and undo forward the captured guard and optimistic revisio
     assert.equal(app.writes.length, 1);
     assert.equal(app.writes[0].guard, app.captured[0]);
     assert.equal(app.writes[0].revision, 7);
+  }
+});
+
+test('meal deletion accepts a legacy unclassified record and forwards its exact tombstone revision', async () => {
+  const legacy = { ...meal, etl: undefined };
+  const existing: domain.Entry = { id: 'legacy-meal', kind: 'meal', localDate: '2026-10-06', source: 'manual', sourceId: 'legacy-meal', revision: 4, updatedAt: '2026-10-06T18:00:00Z', data: legacy };
+  const app = harness({ id: existing.id, kind: 'meal', localDate: existing.localDate, revision: existing.revision, data: legacy, deleted: true }, { existing: [existing] });
+  assert.equal((await app.start()).status, 200);
+  assert.deepEqual({ id: app.writes[0].id, revision: app.writes[0].revision, deleted: app.writes[0].deleted },
+    { id: existing.id, revision: existing.revision, deleted: true });
+});
+
+test('new manual meals require calories plus flex and run-fuel classification', async () => {
+  for (const data of [
+    { ...meal, calories: null },
+    { ...meal, etl: { flexCalories: 0 } },
+    { ...meal, etl: { flexCalories: null, runFuelCalories: 0 } },
+  ]) {
+    const app = harness({ ...mealBody, data });
+    assert.equal((await app.start()).status, 400);
+    assert.equal(app.writes.length, 0);
   }
 });
 
