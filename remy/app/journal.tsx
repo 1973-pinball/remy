@@ -747,6 +747,7 @@ function JournalContent() {
           <div>
             <SidebarTrigger />
             <span>PRIVATE PERFORMANCE JOURNAL</span>
+            <div className="mobile-topbar-brand"><Brand /></div>
           </div>
           <div className="topbar-actions desktop-topbar-actions">
             {user && !demo && (ownedDrafts.length > 0 || hasUnassignedDrafts) && (

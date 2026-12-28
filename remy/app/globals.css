@@ -656,7 +656,7 @@ a:focus-visible {
   display: flex;
   align-items: center;
 }
-.mobile-topbar-actions { display: none!important; }
+.topbar .mobile-topbar-actions, .mobile-topbar-brand { display: none; }
 .date-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2401,8 +2401,12 @@ input::placeholder, textarea::placeholder { color: #76818a; opacity: 1; }
 .toaster [data-sonner-toast] { border-color: var(--border)!important; background: #191e23!important; color: #f5f7f8!important; box-shadow: 0 18px 45px rgba(0,0,0,.38)!important; }
 
 @media (max-width: 767px) {
-  .desktop-topbar-actions { display: none; }
-  .mobile-topbar-actions { display: flex!important; align-items: center; margin-left: auto; }
+  .topbar .desktop-topbar-actions { display: none; }
+  .topbar .mobile-topbar-actions { display: flex; align-items: center; margin-left: auto; }
+  .mobile-topbar-brand { display: block; }
+  .mobile-topbar-brand .brand { min-height: 44px; padding: 0 4px; }
+  .mobile-topbar-brand .brand-mark { width: 24px; height: auto; margin-right: 7px; }
+  .mobile-topbar-brand .brand-name { font-size: 19px; letter-spacing: -.5px; }
   .mobile-topbar-actions > button { display: grid; min-width: 44px; min-height: 44px; place-items: center; padding: 8px; }
   .topbar {
     min-height: calc(58px + env(safe-area-inset-top));
