@@ -34,6 +34,7 @@ type CoachRequest = {
   message: string;
   style: Style;
   consent: true;
+  target?: { kind: "meal"; id: string; revision: number };
   image?: Photo;
 };
 type ProposalDecision = "save" | "dismiss";
@@ -52,12 +53,14 @@ const numeric = (value: string) => value === "" ? null : Number(value);
 export function MealDraft({
   entry,
   original,
+  image,
   timezone,
   disabled,
   onDecision,
 }: {
   entry: Entry<CoachProposal>;
   original?: Entry<Meal>;
+  image?: Photo;
   timezone: string;
   disabled: boolean;
   onDecision: (
@@ -65,6 +68,7 @@ export function MealDraft({
     decision: ProposalDecision,
     date?: string,
     meal?: Meal,
+    image?: Photo,
   ) => Promise<void>;
 }) {
   const proposal = entry.data;
@@ -89,7 +93,7 @@ export function MealDraft({
         ...meal,
         mealType: proposal.action === "add" && meal.mealType !== "Run fuel" ? "Food" : meal.mealType,
         mealTime: formInstant(date, time, timezone, proposal.date, proposal.meal.mealTime),
-      }) : undefined);
+      }) : undefined, decision === "save" ? image : undefined);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save this decision.");
     } finally {
@@ -155,6 +159,7 @@ export function MealDraft({
               <ul>{proposal.assumptions.map((text, index) => <li key={index}>{text}</li>)}</ul>
             </details>
           )}
+          {image && <p className="microcopy coach-photo-sent"><Camera size={13} /> This reviewed correction will store the attached photo privately with the meal.</p>}
           <fieldset disabled={!!busy || disabled} className="coach-draft-fields">
             <Field label="Food and portions">
               <Input required maxLength={300} value={meal.title}
@@ -165,7 +170,7 @@ export function MealDraft({
               {nutrientFields.map(([key, label, unit]) => (
                 <Field key={key} label={`${label} (${unit})`}>
                   <Input type="number" min="0" step="any" value={meal[key] ?? ""}
-                    placeholder="Unknown"
+                    required={key === "calories"} placeholder={key === "calories" ? "Required" : "Unknown"}
                     onChange={(event) => {
                       setMeal({ ...meal, [key]: numeric(event.target.value) });
                     }} />
@@ -179,17 +184,18 @@ export function MealDraft({
                   .join(" · ")}
               </p>
             )}
-            <details className="form-details">
-              <summary>Eat to Live, flexible foods and run fuel</summary>
+            <details className="form-details" open>
+              <summary>ETL classification, flexible foods and run fuel</summary>
               <p className="muted">
-                Blank means unknown; enter 0 only when none was eaten. Flex and run fuel are
-                parts of the energy above. Flax is included in nuts and seeds.
+                Detailed amounts may be unknown. Flex and run fuel are required classifications,
+                are parts of the energy above, and use 0 only when none was eaten. Flax is included in nuts and seeds.
               </p>
               <div className="form-grid">
-                {etlFields.map(([key, label, unit]) => (
+                {[...etlFields.slice(10), ...etlFields.slice(0, 10)].map(([key, label, unit]) => (
                   <Field key={key} label={`${label} (${unit})`}>
                     <Input type="number" min="0" step="any" value={meal.etl?.[key] ?? ""}
-                      placeholder="Unknown"
+                      required={key === "flexCalories" || key === "runFuelCalories"}
+                      placeholder={key === "flexCalories" || key === "runFuelCalories" ? "Required" : "Unknown"}
                       onChange={(event) => {
                         setMeal({ ...meal, etl: { ...meal.etl, [key]: numeric(event.target.value) } });
                       }} />
@@ -345,6 +351,10 @@ export function CoachView({
   demo,
   authenticated,
   onChanged,
+  selectedMeal,
+  initialPrompt,
+  initialPromptKey,
+  onClearSelectedMeal,
   compact = false,
 }: {
   records: Entry[];
@@ -352,17 +362,22 @@ export function CoachView({
   demo: boolean;
   authenticated: boolean;
   onChanged: () => Promise<void>;
+  selectedMeal?: Entry<Meal> | null;
+  initialPrompt?: string;
+  initialPromptKey?: number;
+  onClearSelectedMeal?: () => void;
   compact?: boolean;
 }) {
   const [availability, setAvailability] = useState<"checking" | "ready" | "unavailable" | "error">("checking");
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialPrompt ?? "");
   const [style, setStyle] = useState<Style>(compact ? "short" : "medium");
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [returnedEntries, setReturnedEntries] = useState<Entry[]>([]);
+  const [proposalPhotos, setProposalPhotos] = useState<Record<string, Photo>>({});
   const mounted = useRef(true);
   const requestLock = useRef(false);
   const photoVersion = useRef(0);
@@ -412,8 +427,19 @@ export function CoachView({
     return () => controller.abort();
   }, [authenticated, demo, availabilityAttempt]);
   useEffect(() => {
-    messagesEnd.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    messagesEnd.current?.scrollIntoView({ block: "nearest", behavior });
   }, [messages.length, busy]);
+  useEffect(() => {
+    pending.current = null;
+    if (selectedMeal && window.matchMedia("(pointer: fine)").matches) textarea.current?.focus();
+  }, [selectedMeal?.id, selectedMeal?.revision]);
+  useEffect(() => {
+    if (!initialPrompt) return;
+    pending.current = null;
+    setText(current => current.trim() ? current : initialPrompt);
+    if (window.matchMedia("(pointer: fine)").matches) textarea.current?.focus();
+  }, [initialPrompt, initialPromptKey]);
 
   function clearPhoto() {
     photoVersion.current++;
@@ -454,13 +480,17 @@ export function CoachView({
     setBusy(true);
     setError("");
     const request = pending.current;
+    const target = selectedMeal ? { kind: "meal" as const, id: selectedMeal.id, revision: selectedMeal.revision } : undefined;
+    const sameTarget = request?.target?.id === target?.id && request?.target?.revision === target?.revision;
     if (!request || request.message !== text.trim() || request.style !== style ||
-        request.image?.base64 !== photo?.base64 || request.date !== date) {
+        request.image?.base64 !== photo?.base64 || request.date !== date || !sameTarget) {
       pending.current = {
         id: crypto.randomUUID(), date, message: text.trim(), style, consent: true,
+        ...(target ? { target } : {}),
         ...(photo ? { image: photo } : {}),
       };
     }
+    const submittedPhoto = photo;
     const controller = new AbortController();
     controllers.current.add(controller);
     try {
@@ -477,6 +507,10 @@ export function CoachView({
       }
       if (!mounted.current || controller.signal.aborted) return;
       retain([result.message, ...(result.proposals ?? [])]);
+      if (submittedPhoto && result.proposals?.length) setProposalPhotos(current => ({
+        ...current,
+        ...Object.fromEntries(result.proposals.map((proposal: Entry<CoachProposal>) => [proposal.id, submittedPhoto])),
+      }));
       pending.current = null;
       setText("");
       clearPhoto();
@@ -491,7 +525,7 @@ export function CoachView({
       if (mounted.current) setBusy(false);
     }
   }
-  async function decide(entry: Entry<CoachProposal>, decision: ProposalDecision, editedDate?: string, meal?: Meal) {
+  async function decide(entry: Entry<CoachProposal>, decision: ProposalDecision, editedDate?: string, meal?: Meal, image?: Photo) {
     const controller = new AbortController();
     controllers.current.add(controller);
     try {
@@ -500,7 +534,7 @@ export function CoachView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: entry.id, revision: entry.revision, decision,
-          ...(decision === "save" ? { date: editedDate, meal } : {}),
+          ...(decision === "save" ? { date: editedDate, meal, ...(image ? { image } : {}) } : {}),
         }),
         signal: controller.signal,
       });
@@ -511,6 +545,9 @@ export function CoachView({
       }
       if (!mounted.current || controller.signal.aborted) return;
       retain([result.proposal]);
+      setProposalPhotos(current => {
+        const next = { ...current }; delete next[entry.id]; return next;
+      });
       await onChanged();
       if (mounted.current) toast(decision === "save" ? `Reviewed meal saved for ${result.proposal.data.date}.` : "Meal draft dismissed.");
     } finally {
@@ -529,6 +566,10 @@ export function CoachView({
           <div><strong>{compact ? "What should I eat next?" : "Remy · Eat to Live sidekick"}</strong><p>{compact ? "ETL meals, running fuel and recovery, using your saved records." : "Fuel your running. Recover well. Keep your food priorities."}</p></div>
           <span className="pill">{status}</span>
         </div>
+        {selectedMeal && <div className={styles.selectedMeal} role="status">
+          <div><span>Editing saved food</span><strong>{selectedMeal.data.title}</strong><small>{amount(selectedMeal.data.calories, "kcal")} · revision {selectedMeal.revision}</small></div>
+          <button type="button" className="quiet-button" aria-label={`Stop editing ${selectedMeal.data.title}`} onClick={onClearSelectedMeal}><X size={15} /> Clear</button>
+        </div>}
         {disabled && (
           <div className="coach-availability" role="status">
             {demo ? "Explore your sample totals here. Exit sample mode to use the AI coach with your journal."
@@ -585,6 +626,7 @@ export function CoachView({
             {proposals.map((entry) => (
               <MealDraft key={`${entry.id}:${entry.revision}`} entry={entry}
                 original={ofKind<Meal>(records, "meal").find((meal) => meal.id === entry.data.targetId)}
+                image={proposalPhotos[entry.id]}
                 timezone={summary.profile.timezone}
                 disabled={demo || !authenticated || busy}
                 onDecision={decide} />
@@ -626,7 +668,7 @@ export function CoachView({
             </div>
             <label className="sr-only" htmlFor="coach-message">Your meal or question</label>
             <Textarea ref={textarea} id="coach-message" rows={3} maxLength={6000} value={text}
-              placeholder="What did you eat, or what are you training for?"
+              placeholder={selectedMeal ? `Ask Remy to update ${selectedMeal.data.title}…` : "What did you eat, or what are you training for?"}
               onChange={(event) => { setText(event.target.value); pending.current = null; }} />
           </fieldset>
           {photoBusy && <p className="coach-thinking" role="status"><LoaderCircle size={15} className="animate-spin" /> Preparing your photo…</p>}
@@ -634,11 +676,11 @@ export function CoachView({
             <div className="coach-photo-preview">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={`data:${photo.mimeType};base64,${photo.base64}`} alt="Selected meal photo" />
-              <div><strong>Meal photo ready</strong><p>The photo is used for this reply and isn’t saved in your journal.</p></div>
+              <div><strong>Meal photo ready</strong><p>{selectedMeal ? `Use it to improve ${selectedMeal.data.title}; it will be stored privately only if you save the correction.` : "The photo is used for this reply and isn’t saved unless you save a photo-backed meal correction."}</p></div>
               <button type="button" className="quiet-button" disabled={busy} onClick={clearPhoto} aria-label="Remove meal photo"><X size={16} /></button>
             </div>
           )}
-          <p className="microcopy coach-consent">By sending, you share the journal, running and recovery context needed for this reply, plus any attached photo, with OpenAI. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></p>
+          <p className="microcopy coach-consent">By sending, you share the journal, running and recovery context needed for this reply, plus any attached photo, with OpenAI. A photo is stored privately with a meal only when you save its photo-backed correction. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></p>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="coach-send-row">
             <span>Estimates are editable. Saved meals determine your totals.</span>

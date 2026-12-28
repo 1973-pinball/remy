@@ -19,7 +19,7 @@ export function isDedicatedRunFuel(title: string): boolean {
 export function classifyLoggedFood(meal: Meal): Meal {
   if (!isDedicatedRunFuel(meal.title)) return meal;
   const etl = { ...meal.etl };
-  if (etl.runFuelCalories == null && !(etl.flexCalories != null && etl.flexCalories > 0)) {
+  if ((etl.runFuelCalories == null || etl.runFuelCalories === 0) && !(etl.flexCalories != null && etl.flexCalories > 0)) {
     etl.runFuelCalories = meal.calories;
     etl.flexCalories ??= 0;
   }

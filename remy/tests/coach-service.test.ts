@@ -17,7 +17,7 @@ const mealId = `coach-meal:${requestId}:0`;
 const meal: Meal = {
   title: 'Synthetic bean bowl', mealType: 'Lunch', mealTime: null, messageTime: null,
   notes: 'Synthetic test fixture', confidence: 'label', workoutId: null,
-  calories: 500, carbs: 70, protein: 25, fat: 12, fiber: 8, etl: {beansG: 200},
+  calories: 500, carbs: 70, protein: 25, fat: 12, fiber: 8, etl: {beansG: 200, flexCalories: 0, runFuelCalories: 0},
 };
 
 function record(kind: Kind, id: string, data: object, localDate: string | null = date): Entry {
@@ -107,8 +107,8 @@ function harness(initial: Entry[] = []) {
     },
   };
   let calls = 0;
-  const generate = async () => { calls++; return {output: output(), model: 'synthetic-model'}; };
-  const send = (input = request(), generator = generate, user = owner) => sendCoach(user, input, guard(user), store, generator, now);
+  const generate: Parameters<typeof sendCoach>[4] = async () => { calls++; return {output: output(), model: 'synthetic-model'}; };
+  const send = (input = request(), generator: Parameters<typeof sendCoach>[4] = generate, user = owner) => sendCoach(user, input, guard(user), store, generator, now);
   const decide = (decision: 'save' | 'dismiss' = 'save', id = proposalId, revision = 1, user = owner) =>
     decideCoach(user, {id, revision, decision}, guard(user), store);
   const revise = (id: string, data: object, deleted = false, user = owner) => {
@@ -148,6 +148,7 @@ test('a reused request ID cannot change message, selected date, response style o
     request({message: 'Different food'}),
     request({date: '2026-10-19'}),
     request({style: 'short'}),
+    request({target: {kind: 'meal', id: 'selected-meal', revision: 1}}),
     request({image: {mimeType: 'image/png', base64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64')}}),
   ]) await assert.rejects(h.send(changed), status(409, /different message/));
   assert.equal(h.calls(), 1);
@@ -248,7 +249,8 @@ test('correction uses its original revision, preserves provenance and accepts us
   assert.equal(proposal.meal.confidence, 'estimate');
   const result = await decideCoach(owner, {
     id: proposalId, revision: 1, decision: 'save',
-    meal: {...proposal.meal, mealType: 'Lunch', calories: 375, messageTime: now, confidence: 'label', photoId: 'replacement'},
+    meal: {...proposal.meal, mealType: 'Lunch', calories: 375, messageTime: now, confidence: 'label', photoId: 'replacement',
+      etl: {...proposal.meal.etl, flexCalories: proposal.meal.etl?.flexCalories ?? 0, runFuelCalories: proposal.meal.etl?.runFuelCalories ?? 0}},
   }, h.guard(), h.store);
   assert.equal(result.meal?.id, original.id);
   assert.equal(result.meal?.revision, 2);
@@ -257,6 +259,56 @@ test('correction uses its original revision, preserves provenance and accepts us
   assert.equal(result.meal?.data.photoId, original.data.photoId);
   assert.equal(result.meal?.data.confidence, 'label');
   assert.equal([...h.records().values()].filter(entry => entry.kind === 'meal').length, 1);
+});
+
+test('a selected meal pins deictic corrections to its exact id and revision', async () => {
+  const original = record('meal', 'selected-meal', meal), h = harness([original]);
+  const result = await h.send(request({ message: 'Double this serving.', target: { kind: 'meal', id: original.id, revision: original.revision } }),
+    async (_input, context) => {
+      assert.equal(context.selectedMeal?.id, original.id);
+      assert.equal(context.selectedMeal?.revision, original.revision);
+      return { output: output([draft({ action: 'update', targetId: original.id, meal: {
+        ...draft().meal, calories: 1000, protein: 50, carbs: 140, fat: 24, fiber: 16,
+        etl: { ...draft().meal.etl, beansG: 400, flexCalories: 0, runFuelCalories: 0 },
+      } })]), model: 'synthetic-model' };
+    });
+  assert.equal(result.proposals[0].data.targetId, original.id);
+  assert.equal(result.proposals[0].data.targetRevision, original.revision);
+  assert.equal(result.proposals[0].data.meal.calories, 1000);
+});
+
+test('a photo-backed selected correction attaches the reviewed image to the existing meal', async () => {
+  const original = record('meal', 'selected-meal', meal), h = harness([original]);
+  const photo = {mimeType: 'image/png' as const, base64: Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64')};
+  h.store.saveMealPhoto = async (_owner, id, image) => { assert.equal(id, proposalId); assert.equal(image.base64, photo.base64); return 'private/corrected-photo.png'; };
+  h.store.removeMealPhoto = async () => undefined;
+  await h.send(request({ message: 'Use this image to improve accuracy.', image: photo,
+    target: { kind: 'meal', id: original.id, revision: original.revision } }), async () => ({
+      output: output([draft({ action: 'update', targetId: original.id })]), model: 'synthetic-model',
+    }));
+  const result = await decideCoach(owner, { id: proposalId, revision: 1, decision: 'save', image: photo }, h.guard(), h.store);
+  assert.equal(result.meal?.id, original.id);
+  assert.equal(result.meal?.revision, 2);
+  assert.equal(result.meal?.data.photoId, 'private/corrected-photo.png');
+});
+
+test('selected meal requests reject stale, missing, wrong-date, and model-switched targets', async () => {
+  const original = record('meal', 'selected-meal', meal);
+  for (const target of [
+    { kind: 'meal' as const, id: 'missing-meal', revision: 1 },
+    { kind: 'meal' as const, id: original.id, revision: 2 },
+  ]) {
+    const h = harness([original]);
+    await assert.rejects(h.send(request({ target })), status(409, /selected meal changed/));
+    assert.equal(h.calls(), 0);
+  }
+  const wrongDate = { ...original, localDate: '2026-10-19' };
+  await assert.rejects(harness([wrongDate]).send(request({ target: { kind: 'meal', id: original.id, revision: 1 } })), status(409, /selected meal changed/));
+  const other = record('meal', 'other-meal', { ...meal, title: 'Other meal' }), switched = harness([original, other]);
+  await assert.rejects(switched.send(request({ target: { kind: 'meal', id: original.id, revision: 1 } }), async () => ({
+    output: output([draft({ action: 'update', targetId: other.id })]), model: 'synthetic-model',
+  })), status(422, /different meal/));
+  assert.equal(switched.records().get(other.id)?.revision, 1);
 });
 
 test('a changed or deleted correction target requires a fresh proposal', async () => {

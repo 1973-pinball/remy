@@ -12,7 +12,7 @@ const date = '2026-11-06';
 const now = '2026-11-07T02:00:00.000Z'; // November 6, 9 p.m. Eastern.
 const meal: Meal = { title: 'Synthetic black bean bowl', mealType: 'Dinner', mealTime: null, messageTime: null,
   notes: 'Synthetic fixture, estimated cooked portions.', confidence: 'estimate', workoutId: null,
-  calories: 500, protein: 25, carbs: 70, fat: 12, fiber: 8, etl: { beansG: 200, flexCalories: 0 } };
+  calories: 500, protein: 25, carbs: 70, fat: 12, fiber: 8, etl: { beansG: 200, flexCalories: 0, runFuelCalories: 0 } };
 function row(kind: Kind, id: string, data: object, localDate: string | null = date): Entry {
   return { id, kind, localDate, source: 'manual', sourceId: id, revision: 1, updatedAt: now, data: data as Record<string, unknown> };
 }
@@ -177,7 +177,7 @@ test('partial ETL corrections retain other categories and explicit null clears a
   await prepareFoodLog(input({ action: 'correct', targetId: existing.id, targetRevision: 1,
     meal: { ...input().meal, etl: { beansG: null, rawVegetablesG: 50 } } }), h.options());
   await confirmFoodLog(decision(), h.options());
-  assert.deepEqual(h.records().get(existing.id)?.data.etl, { beansG: null, rawVegetablesG: 50, flexCalories: 0 });
+  assert.deepEqual(h.records().get(existing.id)?.data.etl, { beansG: null, rawVegetablesG: 50, flexCalories: 0, runFuelCalories: 0 });
 });
 
 test('retry after a saved meal is edited or deleted preserves the later app action', async () => {
@@ -241,6 +241,19 @@ test('unknown nutrition stays null, supported fuel is counted once, invalid over
   assert.equal(log.progress.runFuelCalories, 320);
   assert.equal(log.progress.flex.value, 0);
   await assert.rejects(prepareFoodLog(input({ requestId: requestId2, meal: { ...draft, etl: { runFuelCalories: 320, flexCalories: 20 } } }), h.options()), /counted once/);
+});
+
+test('every MCP food draft requires energy plus explicit flex and run-fuel classification', async () => {
+  const h = harness();
+  await assert.rejects(prepareFoodLog(input({ meal: { ...input().meal, calories: null } }), h.options()));
+  await assert.rejects(prepareFoodLog(input({ meal: { ...input().meal, etl: { beansG: 200 } } }), h.options()));
+  await assert.rejects(prepareFoodLog(input({ meal: { ...input().meal, etl: { ...input().meal.etl, flexCalories: null } } }), h.options()));
+  assert.equal(h.writes(), 0);
+  const prepare = MCP_FOOD_TOOLS.find(tool => tool.name === 'prepare_food_log')!;
+  const mealSchema = (prepare.inputSchema.properties.meal as { required: readonly string[]; properties: Record<string, any> });
+  assert.ok(mealSchema.required.includes('etl'));
+  assert.equal(mealSchema.properties.calories.type, 'number');
+  assert.deepEqual(mealSchema.properties.etl.required, ['flexCalories', 'runFuelCalories']);
 });
 
 test('food-date cutoffs use the journal timezone and actual eating timestamps', async () => {

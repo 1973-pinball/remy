@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ofKind, profileOf, summarize, type Entry, type Meal } from './domain';
-import { dateSchema, mealSchema } from './validation';
+import { classifiedMealSchema, dateSchema } from './validation';
 import { assertJournalDate } from './journal-date';
 import { buildCoachContext, coachRequestDigest, coachRequestSchema, validateCoachImage, type CoachRequest, type generateCoach } from './coach-model';
 import { COACH_REFERENCES, coachContextFingerprint } from './coach-context';
@@ -63,6 +63,10 @@ export async function sendCoach(
       return savedReply(store, owner, reply);
     }
     const entries = await store.listEntries(owner);
+    const selectedMeal = input.target ? entries.find(entry => entry.id === input.target!.id) : undefined;
+    if (input.target && (!selectedMeal || selectedMeal.kind !== 'meal' || selectedMeal.deleted ||
+        selectedMeal.revision !== input.target.revision || selectedMeal.localDate !== input.date))
+      throw problem('The selected meal changed or is no longer available. Reopen it from Food recorded and try again.', 409);
     const nowMs = Date.parse(now);
     const attempts = ofKind<StoredRequest>(entries, 'message')
       .filter(e => e.data.mode === 'ai-coach' && e.data.role === 'user')
@@ -74,6 +78,7 @@ export async function sendCoach(
     const userMessage: StoredRequest = {
       role: 'user', text: input.message || 'Estimate this food photo.', mode: 'ai-coach',
       style: input.style, hasPhoto: !!input.image, requestDigest: digest,
+      ...(input.target ? { target: input.target } : {}),
       attemptedAt: [...previousAttempts.filter(t => Date.parse(t) >= nowMs - 86_400_000), now],
     };
     // Count failed attempts too, without storing image bytes. The generation
@@ -82,18 +87,20 @@ export async function sendCoach(
       guard, id: userId, kind: 'message', localDate: input.date,
       data: userMessage, expectedRevision: prior?.revision,
     });
-    const context = buildCoachContext(entries.filter(e => e.id !== userId), input.date, now);
+    const context = buildCoachContext(entries.filter(e => e.id !== userId), input.date, now, input.target?.id);
     const { output, model } = await generate(input, context);
     const targetIds = new Set<string>();
     const proposals: SaveInput[] = output.drafts.map((draft, index) => {
       const target = draft.targetId ? entries.find(e => e.id === draft.targetId && e.kind === 'meal' && !e.deleted) : undefined;
       if (draft.action === 'add' && draft.targetId !== null ||
-          draft.action === 'update' && (!target || !context.meals.some(e => e.id === target.id)))
+          draft.action === 'update' && (!target || !context.meals.some(e => e.id === target.id) && context.selectedMeal?.id !== target.id))
         throw problem('The coach could not identify the original meal safely. Clarify which meal you mean.', 422);
+      if (input.target && draft.action === 'update' && draft.targetId !== input.target.id)
+        throw problem('The coach tried to change a different meal than the one you selected. Reopen the meal and try again.', 422);
       if (target && targetIds.has(target.id))
         throw problem('The coach proposed two corrections to the same meal. Ask for one combined correction.', 422);
       if (target) targetIds.add(target.id);
-      const meal = mealSchema.parse({
+      const meal = classifiedMealSchema.parse({
         ...draft.meal, confidence: 'estimate',
         messageTime: target ? (target.data as unknown as Meal).messageTime : now,
         ...(target?.data.photoId ? { photoId: target.data.photoId } : {}),
@@ -127,7 +134,7 @@ export async function sendCoach(
 export const coachDecisionSchema = z.object({
   id: z.string().regex(/^coach-proposal:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-5]$/i),
   revision: z.number().int().positive(), decision: z.enum(['save', 'dismiss']),
-  date: dateSchema.optional(), meal: mealSchema.optional(),
+  date: dateSchema.optional(), meal: classifiedMealSchema.optional(),
   image: coachRequestSchema.innerType().shape.image,
 }).strict();
 export type CoachDecision = z.infer<typeof coachDecisionSchema>;
@@ -157,7 +164,7 @@ export async function decideCoach(
     if (input.image && input.decision !== 'save') throw new Error('Photos are saved only with a confirmed meal.');
     if (input.decision === 'save') {
       date = input.date ?? data.date;
-      updatedMeal = mealSchema.parse(input.meal ?? data.meal);
+      updatedMeal = classifiedMealSchema.parse(input.meal ?? data.meal);
       const target = data.action === 'update' && data.targetId ? await store.getEntry(owner, data.targetId) : null;
       if (data.action === 'update' && (!target || target.deleted || target.kind !== 'meal' || target.revision !== data.targetRevision))
         throw problem('The original meal changed after this estimate. Ask for a fresh correction so newer edits are preserved.');

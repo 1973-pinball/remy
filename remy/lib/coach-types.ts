@@ -16,6 +16,7 @@ export interface CoachMessage {
   generatedAt?: string;
   proposalIds?: string[];
   requestDigest?: string;
+  target?: { kind: 'meal'; id: string; revision: number };
   model?: string;
   references?: { title: string; url: string }[];
 }

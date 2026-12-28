@@ -6,7 +6,7 @@ import { localDate, ofKind, profileOf, type Entry, type Meal } from './domain';
 import { assertJournalDate } from './journal-date';
 import { milesFromMeters } from './run-distance';
 import type { OperationGuard, SaveInput } from './store';
-import { dateSchema, mealSchema } from './validation';
+import { classifiedMealSchema, dateSchema, mealSchema } from './validation';
 
 /** The caller supplies an authenticated owner; a tool argument can never choose one. */
 export interface McpFoodStore {
@@ -50,9 +50,11 @@ export const prepareFoodLogSchema = z.object({
       input.action === 'correct' && (input.targetId === null || input.targetRevision === null))
     ctx.addIssue({ code: 'custom', message: 'Adds have no target; corrections need the original meal ID and current revision.' });
   const { calories, etl } = input.meal;
+  if (input.action === 'add' && (calories === null || etl?.flexCalories == null || etl.runFuelCalories == null))
+    ctx.addIssue({ code: 'custom', path: ['meal'], message: 'New food needs calories plus explicit regular-flex and run-fuel classification.' });
   if (calories !== null && ((etl?.flexCalories ?? 0) > calories || (etl?.runFuelCalories ?? 0) > calories ||
       etl?.flexCalories != null && etl.runFuelCalories != null && etl.flexCalories + etl.runFuelCalories > calories))
-    ctx.addIssue({ code: 'custom', message: 'Regular flex and dedicated run fuel are separate portions of the meal calories, counted once.' });
+    ctx.addIssue({ code: 'custom', path: ['meal', 'etl'], message: 'Regular flex and dedicated run fuel must fit within the meal calories and are counted once.' });
 });
 export type PrepareFoodLogInput = z.infer<typeof prepareFoodLogSchema>;
 export const confirmFoodLogSchema = z.object({
@@ -176,7 +178,7 @@ export async function prepareFoodLog(raw: unknown, options: McpFoodOptions) {
     const target = input.action === 'correct' ? entries.find(e => e.id === input.targetId) : undefined;
     if (input.action === 'correct' && (!target || target.deleted || target.kind !== 'meal' || target.revision !== input.targetRevision))
       throw problem('The original meal is missing, deleted, or has changed. Read the current food log before preparing the correction.');
-    const meal = mealSchema.parse({ ...input.meal,
+    const meal = classifiedMealSchema.parse({ ...input.meal,
       messageTime: target ? (target.data as unknown as Meal).messageTime : null,
       ...(target && Object.hasOwn(target.data, 'photoId') ? { photoId: target.data.photoId } : {}),
       ...(target ? { etl: { ...(target.data.etl as Meal['etl']), ...input.meal.etl } } : {}),
@@ -249,19 +251,21 @@ export async function getRemyContext(raw: unknown, options: McpFoodOptions) {
 
 const obj = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
 const numberOrNull = (max: number) => ({ type: ['number', 'null'], minimum: 0, maximum: max });
+const number = (max: number) => ({ type: 'number', minimum: 0, maximum: max });
 const stringOrNull = { type: ['string', 'null'] };
 const dateProperty = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Eating date in the journal timezone, YYYY-MM-DD. Resolve yesterday from get_remy_context. Never use a future date.' };
 const etlProperties = Object.fromEntries(Object.entries({ rawVegetablesG: 10000, cookedVegetablesG: 10000, beansG: 10000,
   soyG: 10000, fruitServings: 100, starchCups: 100, nutsSeedsG: 2000, flaxG: 500, avocadoG: 3000,
-  driedFruitG: 3000, flexCalories: 15000, runFuelCalories: 15000 }).map(([key, max]) => [key, numberOrNull(max)]));
+  driedFruitG: 3000, flexCalories: 15000, runFuelCalories: 15000 }).map(([key, max]) =>
+    [key, key === 'flexCalories' || key === 'runFuelCalories' ? number(max) : numberOrNull(max)]));
 const toolMealSchema = obj({ title: { type: 'string', minLength: 1, maxLength: 300 },
   mealType: { type: 'string', enum: ['Food', 'Breakfast', 'Lunch', 'Dinner', 'Snack', 'Run fuel'] },
   mealTime: { ...stringOrNull, description: 'Only a user-provided eating timestamp with explicit offset; otherwise null. Do not substitute message time.' },
   notes: { type: 'string', maxLength: 2000 }, confidence: { type: 'string', enum: ['label', 'recipe', 'estimate', 'unknown'] },
   workoutId: { ...stringOrNull, description: 'Existing workout ID from context or null.' },
-  calories: numberOrNull(15000), protein: numberOrNull(1000), carbs: numberOrNull(3000), fat: numberOrNull(1000), fiber: numberOrNull(300),
-  etl: { ...obj(etlProperties, []), description: 'Ready-to-eat amounts. Unknowns are null or omitted; supported zeros are allowed. Flex excludes dedicated running fuel; both are included once in total calories. Soy is separate from beans; flax is part of nuts/seeds.' },
-}, ['title', 'mealType', 'mealTime', 'notes', 'confidence', 'workoutId', 'calories', 'protein', 'carbs', 'fat', 'fiber']);
+  calories: number(15000), protein: numberOrNull(1000), carbs: numberOrNull(3000), fat: numberOrNull(1000), fiber: numberOrNull(300),
+  etl: { ...obj(etlProperties, ['flexCalories', 'runFuelCalories']), description: 'Ready-to-eat amounts. flexCalories and runFuelCalories are required classifications; detailed food amounts may be null or omitted. Flex excludes dedicated running fuel; both are included once in total calories. Soy is separate from beans; flax is part of nuts/seeds.' },
+}, ['title', 'mealType', 'mealTime', 'notes', 'confidence', 'workoutId', 'calories', 'protein', 'carbs', 'fat', 'fiber', 'etl']);
 
 export const MCP_FOOD_TOOLS = [
   { name: 'get_remy_context', title: 'Read Remy nutrition and running context',
@@ -271,7 +275,7 @@ export const MCP_FOOD_TOOLS = [
     description: 'Read the saved meals, exact IDs/revisions and daily totals before logging food or preparing a correction. Only meals already saved to Remy Mux appear. Never combine chat cumulative totals with these records.',
     inputSchema: obj({ date: dateProperty }, []), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
   { name: 'prepare_food_log', title: 'Prepare a food entry or correction',
-    description: 'Prepare a draft for food the user actually ate, or an explicit correction. This does not log intake. Read get_food_log first; retain the original meal ID/revision for corrections and combine portion clarifications once. Do not log future plans, full uneaten recipes, or cumulative totals. Use a new UUID requestId for each distinct draft and reuse it on retries. Report portion/photo uncertainty and preserve unknown nutrients as null. An explicit user request to log/save the eaten meal authorizes saving clear estimates without another question; an estimate-only or hypothetical request does not. Ask when portions, identity, or duplicate matches are unclear.',
+    description: 'Prepare a draft for food the user actually ate, or an explicit correction. This does not log intake. Read get_food_log first; retain the original meal ID/revision for corrections and combine portion clarifications once. Do not log future plans, full uneaten recipes, or cumulative totals. Use a new UUID requestId for each distinct draft and reuse it on retries. Estimate calories and explicitly classify regular flex and dedicated run fuel for every draft; preserve other unknown nutrients as null. An explicit user request to log/save the eaten meal authorizes saving clear estimates without another question; an estimate-only or hypothetical request does not. Ask when portions, identity, or duplicate matches are unclear.',
     inputSchema: obj({ requestId: { type: 'string', format: 'uuid' }, date: dateProperty,
       action: { type: 'string', enum: ['add', 'correct'] }, targetId: stringOrNull,
       targetRevision: { type: ['integer', 'null'], minimum: 1 }, meal: toolMealSchema,

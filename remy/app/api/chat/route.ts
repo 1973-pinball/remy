@@ -3,10 +3,11 @@ import {authorize,body,json,failure} from '@/lib/http';
 import {listEntries,saveEntry,getEntry,operationGuard} from '@/lib/store';
 import {summarize,addDays,ofKind,emptyDay,type Meal,type Day,type Entry} from '@/lib/domain';
 import {insights} from '@/lib/insights';
-import {dateSchema,mealSchema} from '@/lib/validation';
+import {classifiedMealSchema,dateSchema,mealSchema} from '@/lib/validation';
 
 const requestSchema=z.object({message:z.string().trim().min(1).max(3000),date:dateSchema,id:z.string().uuid().optional()}).strict();
 const amount='(-?(?:(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|\\.\\d+))';
+const energyUnit='(?:kcal|calories)';
 function suppliedAmount(message:string,unit:string,label?:string){
  const patterns=[new RegExp(`(?<![\\w.,])${amount}\\s*${unit}${label?`\\s*${label}`:''}\\b`,'gi')];
  if(label)patterns.push(new RegExp(`\\b${label}\\s*[:=]?\\s*${amount}\\s*${unit}\\b`,'gi'));
@@ -16,6 +17,36 @@ function suppliedAmount(message:string,unit:string,label?:string){
  if(found.length>1)throw new Error('Supply one total for each nutrient in this meal, or log the foods as separate entries.');
  return found[0]??null;
 }
+
+function parseMealLog(log: RegExpExecArray, messageTime: string) {
+ const description = log[2];
+ const categoryLabel = '(?:regular[- ]+)?flex(?:[- ]+calories)?|run[- ]+fuel(?:[- ]+calories)?';
+ const categoryAmount = new RegExp(`\\b(${categoryLabel})\\s*[:=]?\\s*${amount}\\s*${energyUnit}\\b|(?<![\\w.,])${amount}\\s*${energyUnit}\\s+(${categoryLabel})\\b`, 'gi');
+ const etl: { flexCalories?: number; runFuelCalories?: number } = {};
+ const withTotalOnly = description.replace(categoryAmount, (_, prefix, afterLabel, beforeLabel, suffix) => {
+  const label = prefix ?? suffix;
+  const field = /^(?:regular|flex)/i.test(label) ? 'flexCalories' : 'runFuelCalories';
+  if (etl[field] !== undefined) throw new Error('Supply one flex total and one run-fuel total per meal.');
+  etl[field] = Number((afterLabel ?? beforeLabel).replaceAll(',', ''));
+  return '';
+ });
+ const calories = suppliedAmount(withTotalOnly, energyUnit);
+ const grams = '(?:g|grams?)';
+ const meal = mealSchema.parse({
+  title: description.split('|')[0].trim(), mealType: log[1][0].toUpperCase() + log[1].slice(1).toLowerCase(),
+  calories, etl,
+  carbs: suppliedAmount(description, grams, '(?:carbs?|carbohydrates?)'),
+  protein: suppliedAmount(description, grams, 'protein'),
+  fat: suppliedAmount(description, grams, 'fat'),
+  fiber: suppliedAmount(description, grams, '(?:fiber|fibre)'),
+  mealTime: null, messageTime, confidence: 'unknown', workoutId: null,
+  notes: 'Logged in the journal helper. Explicit nutrient values were supplied by the user; labels, recipes and portions still need review.',
+ });
+ if (calories === null || etl.flexCalories === undefined || etl.runFuelCalories === undefined)
+  throw new Error('To save this meal, include total calories, flex calories and run-fuel calories. For example: Dinner: soup | 500 kcal, flex: 40 kcal, run fuel: 0 kcal. Use Log food or Ask Remy if you need an estimate.');
+ return classifiedMealSchema.parse(meal);
+}
+
 type StoredMessage={role?:string;text?:string;actionKind?:string;action?:{entry?:Entry<Meal>};commandTargetId?:string|null};
 function lastConversationalMeal(entries:Entry[],date:string):Entry<Meal>|null{
  const replies=ofKind<StoredMessage>(entries,'message').filter(m=>m.localDate===date&&m.data.role==='assistant').sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
@@ -35,8 +66,9 @@ export async function POST(request:Request){
   const entries=await listEntries(user.userId),log=/^(breakfast|lunch|dinner|snack)(?:\s+(?:was|is)\s+|\s*:\s*)([\s\S]+)$/i.exec(message);
   const finished=/^(?:(?:i['’]m|i am)\s+)?(?:finished|done) logging(?: today)?[.!]?$/i.test(message),move=/^that was yesterday['’]s dinner[.!]?$/i.test(message);
   const correction=/^(actually|no cheese|there was no)\b/i.test(message);
-  let parsedMeal:Meal|undefined;
-  if(log){parsedMeal=mealSchema.parse({title:log[2].split('|')[0].trim(),mealType:log[1][0].toUpperCase()+log[1].slice(1).toLowerCase(),calories:suppliedAmount(message,'(?:kcal|calories)'),carbs:suppliedAmount(message,'(?:g|grams?)','(?:carbs?|carbohydrates?)'),protein:suppliedAmount(message,'(?:g|grams?)','protein'),fat:suppliedAmount(message,'(?:g|grams?)','fat'),fiber:suppliedAmount(message,'(?:g|grams?)','(?:fiber|fibre)'),mealTime:null,messageTime:previousRequest?.updatedAt??new Date().toISOString(),confidence:'unknown',notes:'Logged in the journal helper. Explicit nutrient values were supplied by the user; labels, recipes and portions still need review.',workoutId:null});}
+  const priorMeal=log?await getEntry(user.userId,`meal:${id}`):null;
+  if(priorMeal&&priorMeal.kind!=='meal')throw new Error('The saved command has an incompatible record. Start a new message.');
+  const parsedMeal=log&&!priorMeal?parseMealLog(log,previousRequest?.updatedAt??new Date().toISOString()):null;
   const conversational=lastConversationalMeal(entries,date);
   const rememberedTarget=typeof previousRequest?.data.commandTargetId==='string'?previousRequest.data.commandTargetId:null;
   const targetId=rememberedTarget??(move?conversational?.id:null)??null;
@@ -46,10 +78,9 @@ export async function POST(request:Request){
    const old=ofKind<Day>(entries,'day').find(d=>d.localDate===date);
    action=await saveEntry(user.userId,{guard,id:`day:${date}`,kind:'day',localDate:date,data:{...emptyDay,...old?.data,complete:true},expectedRevision:old?.revision});actionKind='complete-day';
    text='Marked this day complete. Missing nutrient values still remain unknown.';
-  }else if(parsedMeal){
-   const priorMeal=await getEntry(user.userId,`meal:${id}`);
-   if(priorMeal){if(priorMeal.kind!=='meal')throw new Error('The saved command has an incompatible record. Start a new message.');action={entry:priorMeal,duplicate:true};text=priorMeal.deleted?'This meal command was already saved and later deleted. It has not been restored.':'This meal command was already saved. Your current values and corrections are preserved.';}
-   else{action=await saveEntry(user.userId,{guard,id:`meal:${id}`,kind:'meal',localDate:date,data:parsedMeal});text='Saved your meal. Unspecified nutrition stays unknown. Open the entry to add portions and Eat to Live contributions.';}
+  }else if(priorMeal||parsedMeal){
+   if(priorMeal){action={entry:priorMeal,duplicate:true};text=priorMeal.deleted?'This meal command was already saved and later deleted. It has not been restored.':'This meal command was already saved. Your current values and corrections are preserved.';}
+   else{action=await saveEntry(user.userId,{guard,id:`meal:${id}`,kind:'meal',localDate:date,data:parsedMeal});text='Saved your meal with its Eat to Live classification. Unspecified nutrients remain unknown.';}
    actionKind='log-meal';
   }else if(move){
    const target=targetId?await getEntry(user.userId,targetId):null,yesterday=addDays(date,-1);

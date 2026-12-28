@@ -3,3 +3,8 @@
 .compact :global(.chat-mode) { align-items: flex-start; }
 .compact :global(.chat-mode p) { margin-bottom: 0; }
 .compact :global(.coach-proposals) { margin-top: 12px; }
+.selectedMeal { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid rgba(185,140,255,.24); border-radius: 12px; background: rgba(185,140,255,.08); }
+.selectedMeal > div { display: grid; gap: 2px; min-width: 0; }
+.selectedMeal span, .selectedMeal small { color: var(--muted-foreground); font-size: 11px; }
+.selectedMeal strong { overflow-wrap: anywhere; font-size: 14px; }
+.selectedMeal button { flex: none; }

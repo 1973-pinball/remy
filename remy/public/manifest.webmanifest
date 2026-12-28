@@ -1,1 +1,17 @@
-{"id":"/","name":"Remy Mux","short_name":"Remy Mux","description":"Your private Eat to Live and marathon-training journal.","start_url":"/","scope":"/","display":"standalone","background_color":"#f6f8f9","theme_color":"#234334","icons":[{"src":"/remy-icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"/remy-icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"}]}
+{
+  "id": "/",
+  "name": "Remy Mux",
+  "short_name": "Remy Mux",
+  "description": "Your private nutrition and running-performance journal.",
+  "start_url": "/?view=Today",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#090b0e",
+  "theme_color": "#090b0e",
+  "categories": ["health", "fitness", "lifestyle"],
+  "icons": [
+    {"src":"/remy-icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"/remy-icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"}
+  ]
+}

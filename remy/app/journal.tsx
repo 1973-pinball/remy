@@ -22,6 +22,9 @@ import {
   ChevronRight,
   LoaderCircle,
   RefreshCw,
+  MoreHorizontal,
+  Trash2,
+  LogOut,
 } from "lucide-react";
 import {
   SidebarProvider,
@@ -38,6 +41,8 @@ import {
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -61,7 +66,7 @@ import { MealPhoto } from "./meal-photo";
 import { COACH_TARGETS } from "@/lib/coach-context";
 import { boundedJournalDate, journalDateAfterRollover, journalDestination, type JournalView, type JournalUtility } from "@/lib/journal-navigation";
 import layout from "./journal-layout.module.css";
-import { ownedDeviceDrafts, claimUnassignedDeviceDrafts } from "@/lib/device-drafts";
+import { ownedDeviceDrafts, claimUnassignedDeviceDrafts, deviceDraftReview, type DeviceDraftReview, type DeviceDraftText } from "@/lib/device-drafts";
 import { nextMealSuggestion } from "@/lib/next-meal";
 import {
   summarize,
@@ -91,6 +96,9 @@ const value = (n: number | null | undefined, unit = "") =>
   n == null ? "—" : `${Math.round(n).toLocaleString()}${unit}`;
 const number = (n: number | null | undefined, unit = "") =>
   n == null ? "—" : `${round(n).toLocaleString()}${unit}`;
+const preferredScroll = (): ScrollBehavior =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+const reviewFoodEstimates = "Review the saved meals for this date. Propose corrections that fill missing calories, regular flex, run fuel, and detailed ETL amounts using the ingredients and portions in each saved entry. Estimate identifiable amounts, use zero for clearly absent categories, and leave uncertain detailed amounts blank. Keep known values, dates, and serving sizes unless the saved notes clearly contradict them. Flag likely duplicates for me to review.";
 
 function SourceLine({ entries }: { entries: Entry<any>[] }) {
   return (
@@ -132,12 +140,19 @@ function JournalContent() {
       isOwner?: boolean;
     } | null>(null),
     [modal, setModal] = useState<
-      "meal" | "day" | "import" | "run" | "plan" | "drafts" | null
+      "meal" | "offline-meal" | "day" | "import" | "run" | "plan" | "drafts" | null
     >(null),
     [editing, setEditing] = useState<Entry<any> | null>(null),
     [drafts, setDrafts] = useState<any[]>([]);
   const [coachOpened, setCoachOpened] = useState(false);
+  const [coachMealId, setCoachMealId] = useState<string | null>(null);
+  const [coachStarter, setCoachStarter] = useState("");
+  const [coachStarterVersion, setCoachStarterVersion] = useState(0);
+  const [deletingMeal, setDeletingMeal] = useState<Entry<Meal> | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [foodComposerOpened, setFoodComposerOpened] = useState(false);
+  const [foodSeed, setFoodSeed] = useState<DeviceDraftText | null>(null);
+  const [sendingDraft, setSendingDraft] = useState(false);
   const [foodSession, setFoodSession] = useState(0);
   const [inlineFoodDraft, setInlineFoodDraft] = useState(false);
   const foodComposerRef = useRef<HTMLDivElement>(null);
@@ -154,15 +169,18 @@ function JournalContent() {
     workouts = ofKind<Workout>(records, "workout"),
     savedMeals = ofKind<Meal>(records, "savedMeal");
   useEffect(() => {
-    if (view === "Today" && (demo || user)) setFoodComposerOpened(true);
-  }, [view, demo, user]);
-  useEffect(() => {
     setInlineFoodDraft(false);
     pendingFoodFocus.current = false;
+    setFoodSeed(null);
   }, [demo, user?.id]);
   useEffect(() => {
     if (view !== "Today") pendingFoodFocus.current = false;
   }, [view]);
+  useEffect(() => {
+    setCoachMealId(null);
+    setCoachStarter("");
+    setDeletingMeal(null);
+  }, [date]);
   const focusFoodComposer = useCallback(() => {
     if (!pendingFoodFocus.current || view !== "Today") return;
     const composer = foodComposerRef.current;
@@ -205,8 +223,12 @@ function JournalContent() {
     setEditing(null);
     setModal(null);
     setUtility(null);
+    setCoachMealId(null);
+    setCoachStarter("");
+    setDeletingMeal(null);
     setInlineFoodDraft(false);
     setFoodComposerOpened(false);
+    setFoodSeed(null);
     pendingFoodFocus.current = false;
     setLoading(false);
   }, []);
@@ -323,7 +345,8 @@ function JournalContent() {
   const openFood = () => {
     if (demo || user) {
       pendingFoodFocus.current = true;
-      if (view === "Today") focusFoodComposer();
+      setFoodComposerOpened(true);
+      if (view === "Today") requestAnimationFrame(focusFoodComposer);
       else selectDate(date, "Today");
       return;
     }
@@ -334,6 +357,31 @@ function JournalContent() {
     setSection(target);
     requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
   };
+  const openCoach = (starter = "") => {
+    if (view !== "Today") selectDate(date, "Today");
+    if (starter) setCoachMealId(null);
+    setCoachStarter(starter);
+    if (starter) setCoachStarterVersion(current => current + 1);
+    setSection("coach");
+    setOpenMobile(false);
+    requestAnimationFrame(() => document.getElementById("ask-remy")?.scrollIntoView({ behavior: preferredScroll(), block: "start" }));
+  };
+  const removeDeviceDraft = useCallback((id: string) => {
+    try {
+      const stored = JSON.parse(localStorage.getItem("remy-offline-drafts") ?? "[]");
+      if (!Array.isArray(stored)) throw new Error("Invalid device draft list.");
+      const next = stored.filter(draft => draft?.id !== id);
+      localStorage.setItem("remy-offline-drafts", JSON.stringify(next));
+      setDrafts(next);
+    } catch {
+      toast.error("Food was saved, but its device draft could not be cleared.");
+    }
+  }, []);
+  const consumeFoodSeed = useCallback(() => {
+    if (!foodSeed) return;
+    removeDeviceDraft(foodSeed.id);
+    setFoodSeed(null);
+  }, [foodSeed, removeDeviceDraft]);
   const recordDraft = (r: SaveRecord) => {
     const draft = {
       ...r,
@@ -344,9 +392,9 @@ function JournalContent() {
     const next = [...drafts.filter((d) => d.id !== draft.id), draft];
     localStorage.setItem("remy-offline-drafts", JSON.stringify(next));
     setDrafts(next);
-    toast("Saved on this device. Review and send when online.");
+    toast("Saved on this device. Review & classify it when online.");
   };
-  async function save(r: SaveRecord, queueOffline = true) {
+  async function save(r: SaveRecord, queueOffline = true, successMessage = "Saved to your journal") {
     if (demo) {
       const id = r.id ?? `sample-${crypto.randomUUID()}`;
       setDemoEntries((old) => {
@@ -364,11 +412,11 @@ function JournalContent() {
           };
         return [...old.filter((e) => e.id !== id), record];
       });
-      toast("Sample updated. Your real journal is unchanged.");
+      toast(r.deleted ? "Removed from the sample. Your real journal is unchanged." : "Sample updated. Your real journal is unchanged.");
       return;
     }
     if (!navigator.onLine && r.kind === "meal") {
-      if (!queueOffline) throw new Error("You are offline. This draft stays on your device until it is saved successfully.");
+      if (!queueOffline) throw new Error(r.deleted ? "You are offline. Reconnect before deleting this food." : "You are offline. This draft stays on your device until it is saved successfully.");
       recordDraft(r);
       return;
     }
@@ -391,9 +439,41 @@ function JournalContent() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
     await refresh();
-    toast("Saved to your journal", {
+    toast(successMessage, result.duplicate ? undefined : {
       action: { label: "Undo", onClick: () => void undo(result.entry) },
     });
+  }
+  async function reviewDeviceDraft(draft: (typeof drafts)[number], review: DeviceDraftReview | null) {
+    if (!user || demo || sendingDraft) return;
+    try {
+      if (draft.ownerId !== user.id) throw new Error("This draft belongs to a different account.");
+      if (!review) throw new Error("This device draft is missing a usable date or description.");
+      if (review.kind === "text") {
+        if (inlineFoodDraft) throw new Error("Finish or clear the open food draft first.");
+        setFoodSeed(review);
+        setFoodComposerOpened(true);
+        pendingFoodFocus.current = true;
+        setModal(null);
+        selectDate(review.localDate, "Today");
+        return;
+      }
+      if (!review.classified) {
+        setEditing({
+          id: review.id, kind: "meal", localDate: review.localDate,
+          revision: review.revision ?? 0, data: review.data,
+          source: "manual", sourceId: review.id, updatedAt: draft.queuedAt,
+        });
+        setModal("offline-meal");
+        return;
+      }
+      setSendingDraft(true);
+      await save({ id: review.id, kind: "meal", localDate: review.localDate, revision: review.revision, data: review.data }, false);
+      removeDeviceDraft(review.id);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not review this draft.");
+    } finally {
+      setSendingDraft(false);
+    }
   }
   async function undo(entry: Entry) {
     try {
@@ -426,31 +506,51 @@ function JournalContent() {
     });
   };
   const meals = summary.meals;
+  const coachMeal = coachMealId ? meals.find(meal => meal.id === coachMealId) ?? null : null;
+  function askRemyAbout(meal: Entry<Meal>) {
+    if (view !== "Today") selectDate(meal.localDate ?? date, "Today");
+    setCoachMealId(meal.id);
+    setCoachStarter("");
+    setSection("coach");
+    requestAnimationFrame(() => document.getElementById("ask-remy")?.scrollIntoView({ behavior: preferredScroll(), block: "start" }));
+  }
+  async function deleteSelectedMeal() {
+    if (!deletingMeal || deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      await save({
+        id: deletingMeal.id, kind: "meal", localDate: deletingMeal.localDate,
+        revision: deletingMeal.revision, data: deletingMeal.data, deleted: true,
+      }, false, `Deleted ${deletingMeal.data.title}`);
+      if (coachMealId === deletingMeal.id) setCoachMealId(null);
+      setDeletingMeal(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete this food.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
   function mealList(list: Entry<Meal>[]) {
     return list.length ? (
       <div className="meal-list">
         {list.map((m) => (
-          <article className="meal-row" key={m.id} id={m.id}>
-            <span className="meal-icon">
-              <Utensils size={18} />
-            </span>
-            <div className="meal-info">
-              <div>
-                {m.data.mealType === "Run fuel" && <span className="eyebrow">Running fuel</span>}
-                <span className="mini-tag">{m.data.confidence}</span>
-                {m.source === "remy-etl" && (
-                  <span className="mini-tag">REMY ETL</span>
-                )}
-              </div>
-              <h3>{m.data.title}</h3>
-              <p>
-                P {number(m.data.protein, " g")} · C{" "}
-                {number(m.data.carbs, " g")} · F {number(m.data.fat, " g")} ·
-                Fiber {number(m.data.fiber, " g")}
-              </p>
-              {(m.data.workoutId || m.data.mealType === "Run fuel") && (
-                <small>Run fuel · included once in daily intake</small>
-              )}
+          <article className={`meal-row${coachMealId === m.id ? " meal-row-selected" : ""}`} key={m.id} id={m.id}>
+            <div className="meal-main">
+              <button type="button" className="meal-select" aria-current={coachMealId === m.id ? "true" : undefined}
+                aria-label={`Ask Remy about ${m.data.title}`} onClick={() => askRemyAbout(m)}>
+                <span className="meal-icon"><Utensils size={18} /></span>
+                <span className="meal-info">
+                  <span>
+                    {m.data.mealType === "Run fuel" && <span className="eyebrow">Running fuel</span>}
+                    <span className="mini-tag">{m.data.confidence}</span>
+                    {m.source === "remy-etl" && <span className="mini-tag">REMY ETL</span>}
+                  </span>
+                  <h3>{m.data.title}</h3>
+                  <p>P {number(m.data.protein, " g")} · C {number(m.data.carbs, " g")} · F {number(m.data.fat, " g")} · Fiber {number(m.data.fiber, " g")}</p>
+                  {(m.data.workoutId || m.data.mealType === "Run fuel") && <small>Run fuel · included once in daily intake</small>}
+                  {coachMealId === m.id && <small className="meal-coach-chip"><MessageCircle size={12} /> Editing in Ask Remy</small>}
+                </span>
+              </button>
               {m.data.photoId && <MealPhoto entryId={m.id} title={m.data.title} />}
             </div>
             <div className="meal-end">
@@ -459,27 +559,16 @@ function JournalContent() {
                 <small> kcal</small>
               </strong>
               <div>
-                <button
-                  aria-label={`Correct ${m.data.title}`}
-                  onClick={() => {
-                    setEditing(m);
-                    setModal("meal");
-                  }}
-                >
-                  <Pencil size={15} />
-                </button>
-                <button
-                  aria-label={`Save ${m.data.title} for reuse`}
-                  onClick={() =>
-                    void save({
-                      kind: "savedMeal",
-                      localDate: null,
-                      data: { ...m.data, photoId: undefined },
-                    }).catch((e) => toast.error(e.message))
-                  }
-                >
-                  <Bookmark size={15} />
-                </button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${m.data.title}`}><MoreHorizontal size={17} /></button></DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => askRemyAbout(m)}><MessageCircle /> Ask Remy to edit</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => { setEditing(m); setModal("meal"); }}><Pencil /> Edit numbers</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void save({ kind: "savedMeal", localDate: null, data: { ...m.data, photoId: undefined } }).catch(error => toast.error(error.message))}><Bookmark /> Save for reuse</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onSelect={() => setDeletingMeal(m)}><Trash2 /> Delete food</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
           </article>
@@ -657,9 +746,9 @@ function JournalContent() {
         <header className="topbar">
           <div>
             <SidebarTrigger />
-            <span>Calories and Fitness Tracking Combined</span>
+            <span>PRIVATE PERFORMANCE JOURNAL</span>
           </div>
-          <div className="topbar-actions">
+          <div className="topbar-actions desktop-topbar-actions">
             {user && !demo && (ownedDrafts.length > 0 || hasUnassignedDrafts) && (
               <button
                 className="quiet-button"
@@ -672,7 +761,7 @@ function JournalContent() {
               {demo ? "Exit sample" : "Explore sample"}
             </button>
             {user ? (
-              <form action="/auth/signout" method="POST">
+              <form id="remy-signout" action="/auth/signout" method="POST">
                 <button className="quiet-button">Sign out</button>
               </form>
             ) : (
@@ -680,6 +769,25 @@ function JournalContent() {
                 Sign in
               </a>
             )}
+          </div>
+          <div className="mobile-topbar-actions">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="quiet-button" aria-label="Account and app actions"><MoreHorizontal size={20} /></button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {user && !demo && (ownedDrafts.length > 0 || hasUnassignedDrafts) && (
+                  <DropdownMenuItem onSelect={() => setModal("drafts")}><Upload /> {ownedDrafts.length ? `${ownedDrafts.length} device drafts` : "Review device drafts"}</DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => setDemo(!demo)}><Sparkles /> {demo ? "Exit sample" : "Explore sample"}</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {user ? (
+                  <DropdownMenuItem asChild><button type="submit" form="remy-signout"><LogOut /> Sign out</button></DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem asChild><a href="/login"><LogOut /> Sign in</a></DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
         <div className="page-content">
@@ -757,28 +865,36 @@ function JournalContent() {
               </button>
             )}
           </div>
-          {(demo || user) && (view === "Today" || foodComposerOpened) && <div ref={foodComposerRef} className={layout.foodComposer} hidden={view !== "Today"}>
-            <LogFoodComposer key={`${user?.id ?? "guest"}:${demo}:${foodSession}`} date={date} zone={profile.timezone} records={records} workouts={workouts} demo={demo} authenticated={!!user} onSave={save} onChanged={refresh} onDraftStateChange={setInlineFoodDraft} onReady={focusFoodComposer} />
-          </div>}
-          {!demo && !user ? loading && <div className="card journal-loading" role="status"><LoaderCircle size={20} className="animate-spin" /><div><strong>Opening your journal</strong><p>Your food, running and recovery records are on their way.</p></div></div> : view === "Today" ? <>
+          {!demo && !user && loading && <div className="card journal-loading" role="status"><LoaderCircle size={20} className="animate-spin" /><div><strong>Opening your journal</strong><p>Your food, running and recovery records are on their way.</p></div></div>}
+          {(demo || user) && view === "Today" && <>
+            <TodayOverview records={records} date={date} onAdjust={() => setModal("day")} onConnections={() => go("Connections")} onClassify={() => openCoach(reviewFoodEstimates)} />
             <section className={layout.nextMeal} aria-labelledby="next-meal-heading">
               <div><p className="eyebrow"><Sparkles size={14} /> WHAT TO EAT NEXT</p>
                 <h2 id="next-meal-heading">{nextMeal.title}</h2>
                 <p>{nextMeal.body}</p>
                 <span>{nextMeal.note}</span>
               </div>
-              <button className="quiet-button" onClick={() => { setSection("coach"); requestAnimationFrame(() => document.getElementById("ask-remy")?.scrollIntoView({behavior:"smooth",block:"start"})); }}>Ask Remy <MessageCircle size={16}/></button>
+              <button type="button" className="quiet-button" onClick={() => openCoach()}>Ask Remy <MessageCircle size={16}/></button>
             </section>
-            <TodayOverview records={records} date={date} onAdjust={() => setModal("day")} onConnections={() => go("Connections")} />
+          </>}
+          {(demo || user) && foodComposerOpened && <div ref={foodComposerRef} className={layout.foodComposer} hidden={view !== "Today"}>
+            <LogFoodComposer key={`${user?.id ?? "guest"}:${demo}:${foodSession}:${foodSeed?.id ?? "new"}`} date={date} initialDate={foodSeed?.localDate} initialText={foodSeed?.text} zone={profile.timezone} records={records} workouts={workouts} demo={demo} authenticated={!!user} onSave={foodSeed ? record => save({ ...record, id: foodSeed.id }, false) : save} onChanged={refresh} onDraftStateChange={setInlineFoodDraft} onReady={focusFoodComposer} onSaved={foodSeed ? consumeFoodSeed : undefined} onDismiss={() => { setFoodComposerOpened(false); setFoodSeed(null); pendingFoodFocus.current = false; }} />
+          </div>}
+          {(demo || user) && (view === "Today" ? <>
             <details id="ask-remy" className={`card ${layout.disclosure}`} open={section === "coach"} onToggle={e => { if(!e.currentTarget.open && section === "coach") setSection(null); }}>
               <summary onClick={e => { e.preventDefault(); setSection(section === "coach" ? null : "coach"); }}><span><MessageCircle size={18}/> Ask Remy <small>Personal guidance, photos & meal review</small></span></summary>
-              {(coachOpened || section === "coach") && <CoachView compact key={`${user?.id ?? "signed-out"}:${date}:${demo}`} records={records} date={date} demo={demo} authenticated={!!user} onChanged={refresh}/>}
+              {(coachOpened || section === "coach") && (
+                <CoachView compact key={`${user?.id ?? "signed-out"}:${date}:${demo}`} records={records} date={date} demo={demo} authenticated={!!user} onChanged={refresh} selectedMeal={coachMeal} initialPrompt={coachStarter} initialPromptKey={coachStarterVersion} onClearSelectedMeal={() => setCoachMealId(null)} />
+              )}
             </details>
             {(meals.length > 0 || summary.nutritionSource === "historical-summary") && <details className={`card ${layout.disclosure}`}>
               <summary><span><Utensils size={18}/> Food recorded <small>{meals.length ? `${meals.length} meals` : "Historical daily estimate"}</small></span></summary>
               {summary.historicalSummary && <HistoricalSummaryNotice entry={summary.historicalSummary} active={summary.nutritionSource === "historical-summary"}/>}
               {mealList(meals)}
-              <div className="completion-row"><button className="text-button" onClick={() => go("Food")}>Food history & ETL</button></div>
+              <div className="completion-row">
+                {meals.length > 0 && <button type="button" className="text-button" onClick={() => openCoach(reviewFoodEstimates)}>Review food estimates</button>}
+                <button type="button" className="text-button" onClick={() => go("Food")}>Food history & ETL</button>
+              </div>
             </details>}
           </> : <>
             <nav className={layout.historyNav} aria-label="History sections"><span>Jump to</span><button onClick={() => openHistorySection("food", "food-journal")}><Utensils size={16} /> Food journal</button><button onClick={() => openHistorySection("training", "running-journal")}><Footprints size={16} /> Running & plans</button></nav>
@@ -789,12 +905,15 @@ function JournalContent() {
             {etlPanel()}
             <details className={`card ${layout.disclosure}`}>
               <summary><span><CalendarDays size={18}/> Imported source summaries <small>Original daily estimates</small></span></summary>
-              <HistoricalNutritionTable records={records} selectedDate={date} onOpenDate={historyDate => {selectDate(historyDate,"Food"); requestAnimationFrame(() => document.getElementById("food-journal")?.scrollIntoView({behavior:"smooth",block:"start"})); }}/>
+              <HistoricalNutritionTable records={records} selectedDate={date} onOpenDate={historyDate => {selectDate(historyDate,"Food"); requestAnimationFrame(() => document.getElementById("food-journal")?.scrollIntoView({behavior:preferredScroll(),block:"start"})); }}/>
             </details>
             <details id="food-journal" className={`card ${layout.disclosure}`} open={section === "food"} onToggle={e => { if(!e.currentTarget.open && section === "food")setSection(null); }}>
               <summary onClick={e => {e.preventDefault();setSection(section === "food" ? null : "food");}}><span><Utensils size={18}/> Food journal <small>{date} · {meals.length} meals</small></span></summary>
               {summary.historicalSummary && <HistoricalSummaryNotice entry={summary.historicalSummary} active={summary.nutritionSource === "historical-summary"}/>}{mealList(meals)}
-              <div className="completion-row"><button className="text-button" onClick={() => setModal("day")}>Daily target</button></div>
+              <div className="completion-row">
+                {meals.length > 0 && <button type="button" className="text-button" onClick={() => openCoach(reviewFoodEstimates)}>Review food estimates</button>}
+                <button type="button" className="text-button" onClick={() => setModal("day")}>Daily target</button>
+              </div>
               {savedMeals.length > 0 && <div className={layout.savedMeals}><h3>Reusable meals</h3><div className="saved-meals">{savedMeals.map(m => <button className="quiet-button" key={m.id} onClick={() => {setEditing({...m,id:crypto.randomUUID(),kind:"meal",localDate:date,revision:0,data:{...m.data,photoId:undefined,mealTime:null,messageTime:null,workoutId:null}});setModal("meal");}}><Plus size={15}/>{m.data.title}</button>)}</div></div>}
             </details>
             <details id="running-journal" className={`card ${layout.disclosure}`} open={section === "training"} onToggle={e=>{if(!e.currentTarget.open&&section === "training")setSection(null);}}>
@@ -809,7 +928,7 @@ function JournalContent() {
                 <details><summary>Coverage and limitations</summary>{brief.limitations.map(note=><p key={note}>{note}</p>)}<SourceLine entries={records.filter(e=>summary.inputs.some(i=>i.id===e.id))}/></details>
               </div>}
             </details>
-          </>}
+          </>)}
           <footer className="page-footer">
             <span>Built around your records. Always open to correction.</span>
             <span>REMY MUX / NUTRITION IN CONTEXT</span>
@@ -817,10 +936,25 @@ function JournalContent() {
         </div>
       </main>
       <nav className={layout.mobileNav} aria-label="Journal navigation">
-        {nav.map(([label, Icon]) => <button key={label} aria-current={view === label ? "page" : undefined} onClick={() => go(label)}><Icon size={20} /><span>{label}</span></button>)}
-        <button className={layout.mobileLog} onClick={openFood}><Plus size={21} /><span>Log food</span></button>
+        <button type="button" aria-current={view === "Today" && section !== "coach" ? "page" : undefined} onClick={() => go("Today")}><Sun size={20} /><span>Today</span></button>
+        <button type="button" aria-current={view === "History" ? "page" : undefined} onClick={() => go("History")}><CalendarDays size={20} /><span>History</span></button>
+        <button type="button" className={layout.mobileLog} onClick={openFood}><Plus size={23} /><span>Log food</span></button>
+        <button type="button" aria-current={view === "Today" && section === "coach" ? "page" : undefined} onClick={() => openCoach()}><MessageCircle size={20} /><span>Coach</span></button>
+        <button type="button" aria-current={utility ? "page" : undefined} onClick={() => go("Settings")}><Settings size={20} /><span>Settings</span></button>
       </nav>
-      <Toaster position="bottom-right" />
+      <Toaster position="bottom-right" mobileOffset={{ bottom: "calc(86px + env(safe-area-inset-bottom))", left: 12, right: 12 }} />
+      <AlertDialog open={!!deletingMeal} onOpenChange={open => { if (!open && !deleteBusy) setDeletingMeal(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deletingMeal?.data.title}?</AlertDialogTitle>
+            <AlertDialogDescription>This removes the food from {deletingMeal?.localDate} and recalculates the day. You can undo the deletion from the confirmation toast.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteBusy}>Keep food</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={deleteBusy} onClick={event => { event.preventDefault(); void deleteSelectedMeal(); }}>{deleteBusy ? "Deleting…" : "Delete food"}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {utility && <Dialog open onOpenChange={open=>{if(!open)selectDate(date,view);}}>
         <DialogContent className={layout.utilityDialog}><DialogHeader><DialogTitle>{utility === "Connections" ? "Connections" : "Your profile & goals"}</DialogTitle><DialogDescription>{utility === "Connections" ? "Manage your running and recovery sources." : "Preferences that shape your food and training context."}</DialogDescription></DialogHeader>
           {utility === "Connections" ? <ConnectionsView demo={demo} onImport={()=>{if(demo)toast("Exit sample mode to import your history.");else{setUtility(null);setModal("import");}}} onRefresh={refresh}/> : <SettingsView entries={records} demo={demo} onSave={save} onRefresh={refresh} onDeleted={() => {
@@ -830,19 +964,25 @@ function JournalContent() {
             setInlineFoodDraft(false);
             pendingFoodFocus.current = false;
             setCoachOpened(false);
+            setCoachMealId(null);
+            setCoachStarter("");
+            setDeletingMeal(null);
             setEditing(null);
             setModal(null);
           }}/>}
         </DialogContent>
       </Dialog>}
 
-      {modal === "meal" && editing && (
+      {(modal === "meal" || modal === "offline-meal") && editing && (
         <MealDialog
           entry={editing as Entry<Meal> | null}
           date={date}
           zone={profile.timezone}
           workouts={workouts}
-          onSave={save}
+          onSave={modal === "offline-meal" ? async record => {
+            await save(record, false);
+            removeDeviceDraft(editing.id);
+          } : save}
           onClose={() => setModal(null)}
         />
       )}
@@ -873,7 +1013,7 @@ function JournalContent() {
             <DialogHeader>
               <DialogTitle>Offline drafts</DialogTitle>
               <DialogDescription>
-                Review drafts before sending to your signed-in journal.
+                Review your drafts and fill in any missing classification before saving.
               </DialogDescription>
             </DialogHeader>
             {hasUnassignedDrafts && <div className="card">
@@ -886,39 +1026,23 @@ function JournalContent() {
                 } catch (error) { toast.error(error instanceof Error ? error.message : "Could not claim these drafts."); }
               }}>Confirm these drafts are mine</button>
             </div>}
-            {ownedDrafts.map((d) => (
-              <div className="draft-row" key={d.id}>
-                <strong>{d.data?.title ?? d.text ?? "Food draft"}</strong>
-                <small>{d.localDate ?? d.queuedAt}</small>
-                <button
-                  className="text-button"
-                  disabled={!user || demo}
-                  onClick={async () => {
-                    try {
-                      if (d.ownerId !== user.id)
-                        throw new Error(
-                          "This draft belongs to a different account.",
-                        );
-                      if (!d.data)
-                        throw new Error(
-                          "Copy this draft into a new meal and review nutrition before saving.",
-                        );
-                      await save(d, false);
-                      const next = drafts.filter((x) => x.id !== d.id);
-                      setDrafts(next);
-                      localStorage.setItem(
-                        "remy-offline-drafts",
-                        JSON.stringify(next),
-                      );
-                    } catch (e) {
-                      toast.error((e as Error).message);
-                    }
-                  }}
-                >
-                  Send to journal
-                </button>
-              </div>
-            ))}
+            {ownedDrafts.map((d) => {
+              const review = deviceDraftReview(d);
+              return (
+                <div className="draft-row" key={d.id}>
+                  <strong>{d.data?.title ?? d.text ?? "Food draft"}</strong>
+                  <small>{d.localDate ?? d.queuedAt}</small>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={!user || demo || sendingDraft}
+                    onClick={() => void reviewDeviceDraft(d, review)}
+                  >
+                    {review?.kind === "meal" && review.classified ? "Send to journal" : "Review & classify"}
+                  </button>
+                </div>
+              );
+            })}
           </DialogContent>
         </Dialog>
       )}

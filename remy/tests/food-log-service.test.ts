@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { logFood } from '../lib/food-log-service';
 import { coachOutputSchema, coachRequestSchema, type CoachOutput, type CoachRequest } from '../lib/coach-model';
 import { sendCoach, type CoachStore } from '../lib/coach-service';
+import { nutritionHistory } from '../lib/nutrition-history';
 import type { Entry, Meal } from '../lib/domain';
 import type { OperationGuard, SaveInput } from '../lib/store';
 
@@ -13,7 +14,7 @@ const date = '2026-10-20', now = `${date}T16:00:00.000Z`;
 const mealId = (index = 0) => `coach-meal:${id}:${index}`;
 const photo = { mimeType: 'image/png' as const, base64: Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64') };
 const meal: Meal = { title: 'Bean bowl', mealType: 'Lunch', mealTime: null, messageTime: null, confidence: 'estimate',
-  notes: 'Synthetic estimate', workoutId: null, calories: 500, protein: 25, carbs: 70, fat: 12, fiber: 8, etl: { beansG: 200 } };
+  notes: 'Synthetic estimate', workoutId: null, calories: 500, protein: 25, carbs: 70, fat: 12, fiber: 8, etl: { beansG: 200, flexCalories: 0, runFuelCalories: 0 } };
 const input = (overrides: Partial<CoachRequest> = {}) => coachRequestSchema.parse({ id, date, message: 'I ate a bean bowl.', style: 'short', consent: true, ...overrides });
 function draft(overrides: Partial<CoachOutput['drafts'][number]> = {}): CoachOutput['drafts'][number] {
   const { confidence: _confidence, messageTime: _messageTime, ...data } = meal;
@@ -74,6 +75,8 @@ test('a submitted description saves new food immediately and replays without ano
   const first = await h.log(), replay = await h.log();
   assert.equal(first.status, 'saved'); assert.equal(first.meals.length, 1);
   assert.equal(first.meals[0].data.mealType, 'Food'); assert.equal(first.meals[0].data.confidence, 'estimate');
+  const classified = nutritionHistory(first.meals as unknown as Entry[], date, 1)[0];
+  assert.equal(classified.shareStatus, 'known'); assert.equal(classified.etlPercent, 100);
   assert.equal(first.meals[0].localDate, date); assert.deepEqual(replay, first); assert.equal(h.calls(), 1);
   assert.equal(h.commits.flat().filter(write => write.kind === 'meal').length, 1);
 });
@@ -135,7 +138,7 @@ test('ambiguous no-draft output asks for information and writes no meals', async
 
 test('explicit selected date overrides inferred date and time; dedicated fuel is classified and photo is retained', async () => {
   const h = harness(); h.output(output([draft({ date: '2026-10-19', meal: { ...draft().meal,
-    title: 'Maurten gel 100', mealTime: '2026-10-19T14:00:00Z', calories: 100, etl: {} } })]));
+    title: 'Maurten gel 100', mealTime: '2026-10-19T14:00:00Z', calories: 100, etl: { flexCalories: 0, runFuelCalories: 0 } } })]));
   const result = await h.log(input({ image: photo }));
   const saved = result.meals[0];
   assert.equal(saved.localDate, date); assert.equal(saved.data.mealTime, null);
@@ -155,7 +158,7 @@ test('explicit valid running-fuel classification survives even when the product 
   const h = harness(); h.output(output([draft({ meal: { ...draft().meal, title: 'SIS Beta Fuel drink', mealType: 'Run fuel', calories: 320, etl: { runFuelCalories: 320, flexCalories: 0 } } })]));
   const result = await h.log();
   assert.equal(result.meals[0].data.mealType, 'Run fuel'); assert.equal(result.meals[0].data.etl?.runFuelCalories, 320);
-  const generic = harness(); generic.output(output([draft({ meal: { ...draft().meal, mealType: 'Run fuel', etl: {} } })]));
+  const generic = harness(); generic.output(output([draft({ meal: { ...draft().meal, mealType: 'Run fuel', etl: { flexCalories: 0, runFuelCalories: 0 } } })]));
   assert.equal((await generic.log()).meals[0].data.mealType, 'Food');
 });
 

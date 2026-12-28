@@ -22,6 +22,10 @@ type LogFoodProps = {
   onSave: (record: SaveRecord) => Promise<void>; onChanged: () => Promise<void>;
   onDraftStateChange?: (hasDraft: boolean) => void;
   onReady?: () => void;
+  initialText?: string;
+  initialDate?: string;
+  onSaved?: () => void;
+  onDismiss?: () => void;
 };
 export function LogFoodComposer(props: LogFoodProps) {
   return <LogFoodFlow {...props} presentation="inline" />;
@@ -29,7 +33,7 @@ export function LogFoodComposer(props: LogFoodProps) {
 export function LogFoodDialog(props: LogFoodProps & { onClose: () => void }) {
   return <LogFoodFlow {...props} presentation="dialog" />;
 }
-function LogFoodFlow({ date, zone, records, workouts, demo, authenticated, onSave, onChanged, onDraftStateChange, onReady, onClose, presentation }: LogFoodProps & {
+function LogFoodFlow({ date, zone, records, workouts, demo, authenticated, onSave, onChanged, onDraftStateChange, onReady, initialText, initialDate, onSaved, onDismiss, onClose, presentation }: LogFoodProps & {
   presentation: 'inline' | 'dialog'; onClose?: () => void;
 }) {
   const inline = presentation === 'inline';
@@ -37,9 +41,9 @@ function LogFoodFlow({ date, zone, records, workouts, demo, authenticated, onSav
   const [manualMounted, setManualMounted] = useState(demo);
   const [manualVersion, setManualVersion] = useState(0);
   const [manualDirty, setManualDirty] = useState(false);
-  const [mealDate, setMealDate] = useState(date);
-  const [dateTouched, setDateTouched] = useState(false);
-  const [notes, setNotes] = useState('');
+  const [mealDate, setMealDate] = useState(initialDate ?? date);
+  const [dateTouched, setDateTouched] = useState(!!initialDate && initialDate !== date);
+  const [notes, setNotes] = useState(initialText ?? '');
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -124,6 +128,7 @@ function LogFoodFlow({ date, zone, records, workouts, demo, authenticated, onSav
       reset(false);
       if (!result.meals.length) setInfo(result.message);
       toast(result.meals.length ? 'Food logged. You can edit it anytime.' : result.message);
+      if (result.meals.length) onSaved?.();
       try { await onChanged(); }
       catch { if (mounted.current) setInfo('Your food is saved. Refresh the journal to update its totals.'); }
     } catch (error) {
@@ -142,6 +147,7 @@ function LogFoodFlow({ date, zone, records, workouts, demo, authenticated, onSav
       const id = record.id ?? (manualId.current ??= `${demo ? 'sample-' : ''}${crypto.randomUUID()}`);
       await onSave({ ...record, id });
       if (!mounted.current) return;
+      onSaved?.();
       // A normal save can resolve after queuing an offline draft. Only actual
       // journal records prove a cloud save; sample writes are synchronous state.
       const saved = demo ? { id, kind: 'meal' as const, localDate: record.localDate, source: 'fixture', sourceId: id,
@@ -208,7 +214,7 @@ function LogFoodFlow({ date, zone, records, workouts, demo, authenticated, onSav
     </div>
   </>;
   if (inline) return <section id="today-food-composer" className={`card ${styles.composer}`} aria-labelledby="today-food-heading">
-    <header className={styles.header}><h2 id="today-food-heading">Log food</h2><p>What did you eat? Log it now; edit anything afterward.</p></header>
+    <header className={styles.header}><div><h2 id="today-food-heading">Log food</h2><p>{initialText ? 'Review this device draft, then let Remy classify it before it reaches your journal.' : 'What did you eat? Log it now; edit anything afterward.'}</p></div>{onDismiss&&<button type="button" className={styles.dismiss} disabled={hasDraft} title={hasDraft?'Clear or finish this draft before closing.':'Close food logger'} onClick={onDismiss}><X size={18}/><span className="sr-only">Close food logger</span></button>}</header>
     {content}
   </section>;
   return <Dialog open onOpenChange={open => { if (!open && !busy && !retryPending) onClose?.(); }}>
