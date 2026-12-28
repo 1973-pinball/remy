@@ -14,7 +14,17 @@ const format=(date:string)=>new Intl.DateTimeFormat('en-US',{month:'short',day:'
 const number=(n:number|null,digits=2)=>n===null?'—':n.toLocaleString('en-US',{maximumFractionDigits:digits});
 type Series={key:string;label:string;color:string;observations:Observation[];sum?:boolean;onlyObserved?:boolean};
 type PlotRow={date:string;[key:string]:string|number|null};
-const colors=['#735191','#af8540','#527fa5','#a16e91'];
+const colors = {
+  violet: 'var(--primary)',
+  gold: '#f1bf5a',
+  cyan: '#65d4ff',
+  mint: '#8be66b',
+};
+const gridStroke = 'var(--border)';
+const axisColor = 'var(--muted-foreground)';
+const axisTick = { fill: axisColor, fontSize: 11 };
+const cursor = { stroke: axisColor, strokeOpacity: 0.5 };
+const activeDot = { r: 5, stroke: 'var(--card)' };
 
 function MetricChart({title,unit,series,dates,window,raw,domain,zero=false}:{title:string;unit:string;series:Series[];dates:string[];window:number;raw:boolean;domain?:[number,number];zero?:boolean}) {
  const [hidden,setHidden]=useState<string[]>([]);
@@ -41,16 +51,16 @@ function MetricChart({title,unit,series,dates,window,raw,domain,zero=false}:{tit
   <div className={styles.chart} aria-label={`${title} history chart`}>
    {hasData?<ResponsiveContainer width="100%" height="100%" initialDimension={{width:320,height:220}}>
     <LineChart data={rows} accessibilityLayer margin={{top:12,right:12,left:0,bottom:4}}>
-     <CartesianGrid vertical={false} stroke="#e8e1eb" strokeDasharray="3 4"/>
-     <XAxis dataKey="date" tickFormatter={format} tick={{fill:'#776b7d',fontSize:11}} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
-     <YAxis width={49} domain={domain??(zero||series.some(s=>s.onlyObserved)?['auto','auto']:[0,'auto'])} tick={{fill:'#776b7d',fontSize:11}} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>number(Number(n),1)}/>
-     {zero&&<ReferenceLine y={0} stroke="#9b88a6" strokeDasharray="4 4"/>}
-     <Tooltip filterNull={false} content={({active:show,payload})=>{
+     <CartesianGrid vertical={false} stroke={gridStroke} strokeDasharray="3 4"/>
+     <XAxis dataKey="date" tickFormatter={format} tick={axisTick} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
+     <YAxis width={49} domain={domain??(zero||series.some(s=>s.onlyObserved)?['auto','auto']:[0,'auto'])} tick={axisTick} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>number(Number(n),1)}/>
+     {zero&&<ReferenceLine y={0} stroke={axisColor} strokeOpacity={0.65} strokeDasharray="4 4"/>}
+     <Tooltip filterNull={false} cursor={cursor} content={({active:show,payload})=>{
       const row=payload?.[0]?.payload as PlotRow|undefined;
       return show&&row?<div className={styles.tooltip}><strong>{format(String(row.date))}, {String(row.date).slice(0,4)}</strong><dl>{active.map(s=><div key={s.key}><dt><i style={{background:s.color}}/>{s.label}</dt><dd>{number(row[s.key] as number|null,1)} {unit}<small>{row[s.key+'Count']}/{window} {s.onlyObserved?'dated readings':'dates'}{raw&&window>1?` · daily ${number(row[s.key+'Raw'] as number|null,1)}`:''}</small></dd></div>)}</dl></div>:null;
      }}/>
-     {active.map(s=><Line key={s.key} dataKey={s.key} name={s.label} stroke={s.color} strokeWidth={2.5} dot={s.onlyObserved?{r:3}:rows.length<40?{r:2}:false} activeDot={{r:5}} connectNulls={!!s.onlyObserved} isAnimationActive={false}/>)}
-     {raw&&window>1&&active.map(s=><Line key={s.key+'Raw'} dataKey={s.key+'Raw'} name={s.label+' daily'} stroke="none" dot={{r:2,fill:s.color,fillOpacity:.35,stroke:'none'}} activeDot={{r:3}} connectNulls={false} isAnimationActive={false}/>)}
+     {active.map(s=><Line key={s.key} dataKey={s.key} name={s.label} stroke={s.color} fill={s.color} strokeWidth={2.5} dot={s.onlyObserved?{r:3}:rows.length<40?{r:2}:false} activeDot={activeDot} connectNulls={!!s.onlyObserved} isAnimationActive={false}/>)}
+     {raw&&window>1&&active.map(s=><Line key={s.key+'Raw'} dataKey={s.key+'Raw'} name={s.label+' daily'} stroke="none" dot={{r:2,fill:s.color,fillOpacity:.35,stroke:'none'}} activeDot={{...activeDot,r:3,fill:s.color}} connectNulls={false} isAnimationActive={false}/>)}
     </LineChart>
    </ResponsiveContainer>:<p className={styles.noSeries}>No known values for this selection.</p>}
   </div>
@@ -74,26 +84,26 @@ function CumulativePanel({days,weights,from,through,window}:{days:Parameters<typ
   </div>
   <p className={styles.shareNote}>Subtotal starts at zero for this lookback and sums only matched logged intake minus estimated burn. Missing days leave gaps and are not estimated; unverified food logs are included. This is not a measured total energy balance.</p>
   <div className={styles.cumulativePlots}>
-   <div><div className={styles.legend}><span><i style={{background:colors[0]}}/>Cumulative logged net (kcal)</span></div>
+   <div><div className={styles.legend}><span><i style={{background:colors.violet}}/>Cumulative logged net (kcal)</span></div>
     <div className={styles.chart} aria-label="Cumulative logged calorie balance chart">{result.matchedDays>0?<ResponsiveContainer width="100%" height="100%" initialDimension={{width:320,height:220}}>
      <LineChart data={rows} accessibilityLayer margin={{top:12,right:12,left:0,bottom:4}}>
-      <CartesianGrid vertical={false} stroke="#e8e1eb" strokeDasharray="3 4"/>
-      <XAxis dataKey="date" tickFormatter={format} tick={{fill:'#776b7d',fontSize:11}} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
-      <YAxis width={57} domain={[(min:number)=>Math.min(0,min),(max:number)=>Math.max(0,max)]} tick={{fill:'#776b7d',fontSize:11}} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>Math.abs(Number(n))>=1000?number(Number(n)/1000,1)+'k':number(Number(n),0)}/>
-      <ReferenceLine y={0} stroke="#9b88a6" strokeDasharray="4 4"/>
-      <Tooltip filterNull={false} content={({active,payload})=>{const row=payload?.[0]?.payload as typeof rows[number]|undefined;return active&&row?<div className={styles.tooltip}><strong>{format(row.date)}, {row.date.slice(0,4)}</strong><p>{row.cumulativeKcal===null?'No matched energy for this date':number(row.cumulativeKcal,0)+' kcal logged subtotal'}</p><p>{row.matchedDays}/{row.elapsedDays} matched days · {row.verifiedDays} verified</p></div>:null;}}/>
-      <Line dataKey="cumulativeKcal" name="Cumulative logged net" stroke={colors[0]} strokeWidth={2} dot={{r:2}} activeDot={{r:5}} connectNulls={false} isAnimationActive={false}/>
+      <CartesianGrid vertical={false} stroke={gridStroke} strokeDasharray="3 4"/>
+      <XAxis dataKey="date" tickFormatter={format} tick={axisTick} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
+      <YAxis width={57} domain={[(min:number)=>Math.min(0,min),(max:number)=>Math.max(0,max)]} tick={axisTick} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>Math.abs(Number(n))>=1000?number(Number(n)/1000,1)+'k':number(Number(n),0)}/>
+      <ReferenceLine y={0} stroke={axisColor} strokeOpacity={0.65} strokeDasharray="4 4"/>
+      <Tooltip filterNull={false} cursor={cursor} content={({active,payload})=>{const row=payload?.[0]?.payload as typeof rows[number]|undefined;return active&&row?<div className={styles.tooltip}><strong>{format(row.date)}, {row.date.slice(0,4)}</strong><p>{row.cumulativeKcal===null?'No matched energy for this date':number(row.cumulativeKcal,0)+' kcal logged subtotal'}</p><p>{row.matchedDays}/{row.elapsedDays} matched days · {row.verifiedDays} verified</p></div>:null;}}/>
+      <Line dataKey="cumulativeKcal" name="Cumulative logged net" stroke={colors.violet} fill={colors.violet} strokeWidth={2} dot={{r:2}} activeDot={activeDot} connectNulls={false} isAnimationActive={false}/>
      </LineChart>
     </ResponsiveContainer>:<p className={styles.noSeries}>No matched energy days in this lookback.</p>}</div>
    </div>
-   <div><div className={styles.legend}><span><i style={{background:colors[2]}}/>{window}-day smoothed weight (lb)</span></div>
+   <div><div className={styles.legend}><span><i style={{background:colors.cyan}}/>{window}-day smoothed weight (lb)</span></div>
     <div className={styles.chart} aria-label="Smoothed dated weight chart">{rows.some(r=>r.weightLb!==null)?<ResponsiveContainer width="100%" height="100%" initialDimension={{width:320,height:220}}>
      <LineChart data={rows} accessibilityLayer margin={{top:12,right:12,left:0,bottom:4}}>
-      <CartesianGrid vertical={false} stroke="#e8e1eb" strokeDasharray="3 4"/>
-      <XAxis dataKey="date" tickFormatter={format} tick={{fill:'#776b7d',fontSize:11}} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
-      <YAxis width={57} domain={['auto','auto']} tick={{fill:'#776b7d',fontSize:11}} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>number(Number(n),1)}/>
-      <Tooltip filterNull={false} content={({active,payload})=>{const row=payload?.[0]?.payload as typeof rows[number]|undefined;return active&&row?<div className={styles.tooltip}><strong>{format(row.date)}, {row.date.slice(0,4)}</strong><p>{row.weightLb===null?'No dated weigh-in':number(row.weightLb,1)+' lb · '+row.weightCount+' dated readings in trailing window'}</p></div>:null;}}/>
-      <Line dataKey="weightLb" name="Smoothed weight" stroke={colors[2]} strokeWidth={2.5} dot={{r:3}} activeDot={{r:5}} connectNulls isAnimationActive={false}/>
+      <CartesianGrid vertical={false} stroke={gridStroke} strokeDasharray="3 4"/>
+      <XAxis dataKey="date" tickFormatter={format} tick={axisTick} tickLine={false} axisLine={false} minTickGap={38} interval="preserveStartEnd"/>
+      <YAxis width={57} domain={['auto','auto']} tick={axisTick} axisLine={false} tickLine={false} tickCount={5} tickFormatter={n=>number(Number(n),1)}/>
+      <Tooltip filterNull={false} cursor={cursor} content={({active,payload})=>{const row=payload?.[0]?.payload as typeof rows[number]|undefined;return active&&row?<div className={styles.tooltip}><strong>{format(row.date)}, {row.date.slice(0,4)}</strong><p>{row.weightLb===null?'No dated weigh-in':number(row.weightLb,1)+' lb · '+row.weightCount+' dated readings in trailing window'}</p></div>:null;}}/>
+      <Line dataKey="weightLb" name="Smoothed weight" stroke={colors.cyan} fill={colors.cyan} strokeWidth={2.5} dot={{r:3}} activeDot={activeDot} connectNulls isAnimationActive={false}/>
      </LineChart>
     </ResponsiveContainer>:<p className={styles.noSeries}>No dated weigh-ins in this lookback.</p>}</div>
    </div>
@@ -124,14 +134,14 @@ function RegressionPanel({days,weights,from,through}:{days:Parameters<typeof reg
   {sample.points.length>0?<div className={styles.regressionChart} aria-label="Scatter plot of energy balance versus change in weight">
    <ResponsiveContainer width="100%" height="100%" initialDimension={{width:330,height:270}}>
     <ScatterChart margin={{left:0,right:18,top:16,bottom:32}}>
-     <CartesianGrid stroke="#e8e1eb" strokeDasharray="3 4"/>
-     <XAxis type="number" dataKey="x" name="Net logged energy" unit="" tickCount={5} tick={{fontSize:11}} domain={['auto','auto']} label={{value:'Matched net energy (1,000 kcal/day)',position:'bottom',offset:12,fontSize:11}}/>
-     <YAxis type="number" dataKey="y" name="Weight change" width={44} tickCount={5} tick={{fontSize:11}} domain={['auto','auto']} label={{value:'lb/week',angle:-90,position:'insideLeft',fontSize:10}}/>
-     <ReferenceLine x={0} stroke="#957f9f" strokeDasharray="4 3"/>
-     <ReferenceLine y={0} stroke="#957f9f" strokeDasharray="4 3"/>
-     <Tooltip content={({active,payload})=>{const p=payload?.[0]?.payload;return active&&p?<div className={styles.tooltip}><strong>{p.from?`${format(p.from)} – ${format(p.through)}`:'Fitted value'}</strong><p>{number(p.x*1000,0)} kcal/day · {number(p.y)} lb/week{p.days?` · ${p.matchedDays}/${p.days} matched days · ${p.verifiedDays} verified${interpolate?` · ${p.estimatedEndpoints??0}/2 estimated endpoints`:""}`:''}</p></div>:null;}}/>
-     <Scatter name="Observed windows" data={sample.points} fill={colors[0]} isAnimationActive={false}/>
-     {fitted.length>0&&<Scatter name="OLS fit" data={fitted} line={{stroke:colors[0],strokeWidth:2}} shape={()=> <g/>} isAnimationActive={false}/>}
+     <CartesianGrid stroke={gridStroke} strokeDasharray="3 4"/>
+     <XAxis type="number" dataKey="x" name="Net logged energy" unit="" tickCount={5} tick={axisTick} axisLine={{stroke:gridStroke}} tickLine={{stroke:gridStroke}} domain={['auto','auto']} label={{value:'Matched net energy (1,000 kcal/day)',position:'bottom',offset:12,...axisTick}}/>
+     <YAxis type="number" dataKey="y" name="Weight change" width={44} tickCount={5} tick={axisTick} axisLine={{stroke:gridStroke}} tickLine={{stroke:gridStroke}} domain={['auto','auto']} label={{value:'lb/week',angle:-90,position:'insideLeft',...axisTick,fontSize:10}}/>
+     <ReferenceLine x={0} stroke={axisColor} strokeOpacity={0.65} strokeDasharray="4 3"/>
+     <ReferenceLine y={0} stroke={axisColor} strokeOpacity={0.65} strokeDasharray="4 3"/>
+     <Tooltip cursor={cursor} content={({active,payload})=>{const p=payload?.[0]?.payload;return active&&p?<div className={styles.tooltip}><strong>{p.from?`${format(p.from)} – ${format(p.through)}`:'Fitted value'}</strong><p>{number(p.x*1000,0)} kcal/day · {number(p.y)} lb/week{p.days?` · ${p.matchedDays}/${p.days} matched days · ${p.verifiedDays} verified${interpolate?` · ${p.estimatedEndpoints??0}/2 estimated endpoints`:""}`:''}</p></div>:null;}}/>
+     <Scatter name="Observed windows" data={sample.points} fill={colors.violet} isAnimationActive={false}/>
+     {fitted.length>0&&<Scatter name="OLS fit" data={fitted} line={{stroke:colors.cyan,strokeWidth:2}} shape={()=> <g/>} isAnimationActive={false}/>}
     </ScatterChart>
    </ResponsiveContainer>
   </div>:<p className={styles.classificationEmpty}>No eligible intervals yet. Try a longer target window or review missing weigh-in or energy coverage.</p>}
@@ -154,16 +164,16 @@ export function HistoryCharts({records,selectedDate,nutrition,energy,weights}:{r
   const n=(key:'protein'|'carbs'|'fat'|'fiber',label:string,color:string)=>make(key,label,color,nutrition.map(d=>({date:d.date,value:d[key]})));
   const share=(key:'etlPercent'|'flexPercent'|'runFuelPercent',label:string,color:string)=>make(key,label,color,nutrition.map(d=>({date:d.date,value:d[key],weight:d.calories??0})));
   return {
-   energy:[e('calories','Logged food',colors[0]),e('burnKcal','Estimated burn',colors[1])],
-   net:[e('netKcal','Logged − burned',colors[0])],
-   weight:[make('weight','Weight',colors[2],weights.map(w=>({date:w.date,value:w.weightLb})),{onlyObserved:true})],
-   nutrients:[n('protein','Protein',colors[0]),n('carbs','Carbs',colors[1]),n('fat','Fat',colors[3]),n('fiber','Fiber',colors[2])],
-   shares:[share('etlPercent','ETL',colors[0]),share('flexPercent','Flex',colors[1]),share('runFuelPercent','Running fuel',colors[2])],
-   running:[make('miles','Saved distance',colors[0],training.map(d=>({date:d.date,value:d.runCount===0&&firstRun&&d.date>=firstRun?0:d.distanceKnown===d.runCount?d.miles:null})),{sum:true})],
-   duration:[make('minutes','Saved duration',colors[1],training.map(d=>({date:d.date,value:d.runCount===0&&firstRun&&d.date>=firstRun?0:d.durationKnown===d.runCount?d.minutes:null})),{sum:true})],
-   recovery:[make('recovery','Recovery',colors[2],training.map(d=>({date:d.date,value:d.recovery})))],
-   strain:[make('strain','Strain',colors[3],training.map(d=>({date:d.date,value:d.strain})))],
-   sleep:[make('sleep','Sleep',colors[0],training.map(d=>({date:d.date,value:d.sleepHours})))],
+   energy:[e('calories','Logged food',colors.violet),e('burnKcal','Estimated burn',colors.gold)],
+   net:[e('netKcal','Logged − burned',colors.violet)],
+   weight:[make('weight','Weight',colors.cyan,weights.map(w=>({date:w.date,value:w.weightLb})),{onlyObserved:true})],
+   nutrients:[n('protein','Protein',colors.violet),n('carbs','Carbs',colors.gold),n('fat','Fat',colors.cyan),n('fiber','Fiber',colors.mint)],
+   shares:[share('etlPercent','ETL',colors.violet),share('flexPercent','Flex',colors.gold),share('runFuelPercent','Running fuel',colors.cyan)],
+   running:[make('miles','Saved distance',colors.violet,training.map(d=>({date:d.date,value:d.runCount===0&&firstRun&&d.date>=firstRun?0:d.distanceKnown===d.runCount?d.miles:null})),{sum:true})],
+   duration:[make('minutes','Saved duration',colors.gold,training.map(d=>({date:d.date,value:d.runCount===0&&firstRun&&d.date>=firstRun?0:d.durationKnown===d.runCount?d.minutes:null})),{sum:true})],
+   recovery:[make('recovery','Recovery',colors.mint,training.map(d=>({date:d.date,value:d.recovery})))],
+   strain:[make('strain','Strain',colors.gold,training.map(d=>({date:d.date,value:d.strain})))],
+   sleep:[make('sleep','Sleep',colors.cyan,training.map(d=>({date:d.date,value:d.sleepHours})))],
   };
  },[energy,nutrition,weights,training,firstRun]);
  const regressionDays=useMemo(()=>{
